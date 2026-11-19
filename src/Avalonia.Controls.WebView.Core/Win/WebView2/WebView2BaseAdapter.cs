@@ -11,6 +11,7 @@ using Windows.Win32;
 using Windows.Win32.Foundation;
 using Avalonia.Controls.Utils;
 using Avalonia.Controls.Win.WebView2.Interop;
+using Avalonia.Logging;
 using Avalonia.Media;
 using Avalonia.Platform;
 
@@ -18,7 +19,8 @@ namespace Avalonia.Controls.Win.WebView2;
 
 [SupportedOSPlatform("windows6.1")] // win7
 internal abstract partial class WebView2BaseAdapter(ICoreWebView2Controller controller)
-    : IWebViewAdapterWithCookieManager, IWebViewAdapterWithFocus, IWindowsWebView2PlatformHandle, IWebViewWithPrintWithOptions
+    : IWebViewAdapterWithCookieManager, IWebViewAdapterWithFocus, IWebViewAdapterWithProcessTermination,
+    IWindowsWebView2PlatformHandle, IWebViewWithPrintWithOptions
 {
     private EventHandler<WebResourceRequestedEventArgs>? _webResourceRequested;
     private Action? _subscriptions;
@@ -89,6 +91,7 @@ internal abstract partial class WebView2BaseAdapter(ICoreWebView2Controller cont
 
     public event EventHandler? GotFocus;
     public event EventHandler<IWebViewAdapterWithFocus.LostFocusDirection>? LostFocus;
+    public event EventHandler<WebViewProcessTerminatedEventArgs>? ProcessTerminated;
 
     public Color DefaultBackground
     {
@@ -294,6 +297,7 @@ internal abstract partial class WebView2BaseAdapter(ICoreWebView2Controller cont
     internal EventHandler<WebViewNewWindowRequestedEventArgs>? GetNewWindowRequested() => NewWindowRequested;
     internal EventHandler? GetGotFocus() => GotFocus;
     internal EventHandler<IWebViewAdapterWithFocus.LostFocusDirection>? GetLostFocus() => LostFocus;
+    internal EventHandler<WebViewProcessTerminatedEventArgs>? GetProcessTerminated() => ProcessTerminated;
 
     public async Task InitializeAsync(WindowsWebView2EnvironmentRequestedEventArgs environmentArgs)
     {
@@ -356,6 +360,7 @@ internal abstract partial class WebView2BaseAdapter(ICoreWebView2Controller cont
         webView.add_WebMessageReceived(callbacks, out var webMessageReceivedToken);
         webView.add_WebResourceRequested(callbacks, out var webResourceRequestedToken);
         webView.add_NewWindowRequested(callbacks, out var newWindowRequestedToken);
+        webView.add_ProcessFailed(callbacks, out var processFailedToken);
         controller.add_MoveFocusRequested(callbacks, out var moveFocusRequestedToken);
         controller.add_GotFocus(callbacks, out var gotFocusToken);
         RegisterCallbacks(callbacks);
@@ -367,6 +372,7 @@ internal abstract partial class WebView2BaseAdapter(ICoreWebView2Controller cont
             webView.remove_WebMessageReceived(webMessageReceivedToken);
             webView.remove_WebResourceRequested(webResourceRequestedToken);
             webView.remove_NewWindowRequested(newWindowRequestedToken);
+            webView.remove_ProcessFailed(processFailedToken);
             controller.remove_MoveFocusRequested(moveFocusRequestedToken);
             controller.remove_GotFocus(gotFocusToken);
             UnregisterCallbacks();
@@ -457,17 +463,34 @@ internal abstract partial class WebView2BaseAdapter(ICoreWebView2Controller cont
         GC.SuppressFinalize(this);
     }
 
+    /// <summary>
+    /// Disposes the adapter after a failed initialization.
+    /// A cleanup error is logged, so the caller can rethrow the original error.
+    /// </summary>
+    internal void DisposeAfterFailure()
+    {
+        try
+        {
+            Dispose();
+        }
+        catch (Exception ex)
+        {
+            Logger.TryGet(LogEventLevel.Warning, "WebView2")?.Log(this,
+                "Failed to dispose the WebView2 adapter: {Exception}", ex);
+        }
+    }
+
     ~WebView2BaseAdapter()
     {
         Dispose(false);
     }
 
-    unsafe IntPtr IWindowsWebView2PlatformHandle.CoreWebView2 => TryGetWebView2() is { } webView ?
-        new(ComInterfaceMarshaller<ICoreWebView2>.ConvertToUnmanaged(webView)) :
+    IntPtr IWindowsWebView2PlatformHandle.CoreWebView2 => TryGetWebView2() is { } webView ?
+        WindowsUtility.GetBorrowedComPointer(webView) :
         IntPtr.Zero;
 
-    unsafe IntPtr IWindowsWebView2PlatformHandle.CoreWebView2Controller =>
-        new(ComInterfaceMarshaller<ICoreWebView2Controller>.ConvertToUnmanaged(controller));
+    IntPtr IWindowsWebView2PlatformHandle.CoreWebView2Controller =>
+        WindowsUtility.GetBorrowedComPointer(controller);
 
     internal static DetailedWebViewAdapterInfo GetWebView2Info(
         string? browserExecutableFolder,

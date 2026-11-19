@@ -12,6 +12,7 @@ using Avalonia.Controls.Rendering;
 using Avalonia.Controls.Win.Interop;
 using Avalonia.Controls.Win.WebView2.Interop;
 using Avalonia.Input;
+using Avalonia.Logging;
 using Avalonia.Media.Imaging;
 using Avalonia.Platform;
 using Microsoft.Win32.SafeHandles;
@@ -41,6 +42,7 @@ internal partial class WebView2CompAdapter
 
     private readonly CommitAsyncLoopHandler _commitAsyncLoopHandler;
     private readonly ICoreWebView2CompositionController _controller;
+    private readonly IContainerVisual _visual;
     private EventRegistrationToken _cursorChangedToken;
     private EventHandler? _cursorChangedHandler;
     private Action? _drawRequestedHandler;
@@ -51,12 +53,9 @@ internal partial class WebView2CompAdapter
         : base((ICoreWebView2Controller)controller)
     {
         _controller = controller;
+        _visual = visual;
         controller.SetRootVisualTarget(visual);
-
-        unsafe
-        {
-            Handle = (IntPtr)ComInterfaceMarshaller<IContainerVisual>.ConvertToUnmanaged(visual);
-        }
+        Handle = WindowsUtility.GetBorrowedComPointer(visual);
 
         // ReSharper disable once SuspiciousTypeConversion.Global
         _commitAsyncLoopHandler = new CommitAsyncLoopHandler(this, (ICompositor5)compositor);
@@ -119,10 +118,36 @@ internal partial class WebView2CompAdapter
 
             var controller = await handler.Result.Task;
 
-            var compositionVisual = s_compositor.Value.CreateContainerVisual();
+            WebView2CompAdapter webView;
+            try
+            {
+                var compositionVisual = s_compositor.Value.CreateContainerVisual();
+                webView = new WebView2CompAdapter(compositionVisual, s_compositor.Value, controller);
+            }
+            catch
+            {
+                // The adapter doesn't own the controller yet, close it here.
+                try
+                {
+                    ((ICoreWebView2Controller)controller).Close();
+                }
+                catch (Exception ex)
+                {
+                    Logger.TryGet(LogEventLevel.Warning, "WebView2")?.Log(null,
+                        "Failed to close the WebView2 controller: {Exception}", ex);
+                }
+                throw;
+            }
 
-            var webView = new WebView2CompAdapter(compositionVisual, s_compositor.Value, controller);
-            await webView.InitializeAsync(environmentArgs);
+            try
+            {
+                await webView.InitializeAsync(environmentArgs);
+            }
+            catch
+            {
+                webView.DisposeAfterFailure();
+                throw;
+            }
 
             return webView;
         };
@@ -219,14 +244,18 @@ internal partial class WebView2CompAdapter
                         try
                         {
                             using var buf = frame.Lock();
+                            var height = currentSize.Height;
+                            var srcStride = height > 0 ? (int)(cbMap / (uint)height) : 0;
+                            var copyBytes = Math.Min(Math.Min(srcStride, buf.RowBytes), currentSize.Width * 4);
                             unsafe
                             {
-                                Buffer.MemoryCopy(
-                                    source: pbMap,
-                                    destination: (void*)buf.Address,
-                                    destinationSizeInBytes: buf.RowBytes * currentSize.Height,
-                                    sourceBytesToCopy: cbMap
-                                );
+                                var src = (byte*)(void*)pbMap;
+                                var dst = (byte*)buf.Address;
+                                for (var y = 0; y < height; y++)
+                                {
+                                    Buffer.MemoryCopy(src + (long)y * srcStride, dst + (long)y * buf.RowBytes,
+                                        buf.RowBytes, copyBytes);
+                                }
                             }
                         }
                         finally
@@ -279,12 +308,18 @@ internal partial class WebView2CompAdapter
 
     protected override void Dispose(bool disposing)
     {
-        if (disposing && !Disposed)
+        try
         {
-            _controller.SetRootVisualTarget(null);
+            if (disposing && !Disposed)
+            {
+                _controller.SetRootVisualTarget(null);
+            }
         }
-
-        base.Dispose(disposing);
+        finally
+        {
+            // Always close the controller, even if detaching the visual failed.
+            base.Dispose(disposing);
+        }
     }
 
     public bool KeyInput(bool press, PhysicalKey physical, string? symbol, KeyModifiers modifiers)

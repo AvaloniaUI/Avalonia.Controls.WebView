@@ -15,8 +15,8 @@ using static Avalonia.Controls.Gtk.AvaloniaGtk;
 
 namespace Avalonia.Controls.Gtk;
 
-internal abstract class GtkWebViewAdapter : IWebViewAdapterWithFocus, IGtkWebViewPlatformHandle,
-    IWebViewWithPrintWithOptions, IWebKitUriSchemeTarget
+internal abstract class GtkWebViewAdapter : IWebViewAdapterWithFocus, IGtkWebViewPlatformHandle, IWebViewWithPrintWithOptions,
+    IWebViewAdapterWithProcessTermination, IWebKitUriSchemeTarget
 {
     internal enum WebKitLoadEvent
     {
@@ -47,15 +47,21 @@ internal abstract class GtkWebViewAdapter : IWebViewAdapterWithFocus, IGtkWebVie
     private static readonly unsafe IntPtr s_resourceLoadStartedCallback =
         new((delegate* unmanaged[Cdecl]<IntPtr, IntPtr, IntPtr, IntPtr, void>)&ResourceLoadStartedCallback);
 
+    private static readonly unsafe IntPtr s_processTerminatedCallback =
+        new((delegate* unmanaged[Cdecl]<IntPtr, int, IntPtr, void>)&ProcessTerminatedCallback);
+
     private readonly IntPtr _settings;
     private readonly string[] _customSchemes;
     private IntPtr _webViewHandle;
+    private IntPtr _context;
+    private IntPtr _dataManager;
     private GtkSignal? _loadChangedSignal;
     private GtkSignal? _decidePolicySignal;
     private GtkSignal? _focusInSignal;
     private GtkSignal? _focusOutSignal;
     private GtkSignal? _scriptMessageReceivedSignal;
     private GtkSignal? _resourceLoadStarted;
+    private GtkSignal? _processTerminatedSignal;
     private Uri _source = WebViewHelper.EmptyPage;
     private bool _hostFocusChange;
 
@@ -76,27 +82,31 @@ internal abstract class GtkWebViewAdapter : IWebViewAdapterWithFocus, IGtkWebVie
             }
             else if (args is { BaseDataDirectory.Length: > 0, BaseCacheDirectory.Length: > 0 })
             {
-                context = webkit_web_context_new_with_website_data_manager(webkit_website_data_manager_new(
+                _dataManager = webkit_website_data_manager_new(
                     "base-data-directory", args.BaseDataDirectory,
                     "base-cache-directory", args.BaseCacheDirectory,
-                    IntPtr.Zero));
+                    IntPtr.Zero);
+                context = webkit_web_context_new_with_website_data_manager(_dataManager);
             }
             else if (args.BaseDataDirectory is { Length: > 0 })
             {
-                context = webkit_web_context_new_with_website_data_manager(webkit_website_data_manager_new(
+                _dataManager = webkit_website_data_manager_new(
                     "base-data-directory", args.BaseDataDirectory,
-                    IntPtr.Zero));
+                    IntPtr.Zero);
+                context = webkit_web_context_new_with_website_data_manager(_dataManager);
             }
             else if (args.BaseCacheDirectory is { Length: > 0 })
             {
-                context = webkit_web_context_new_with_website_data_manager(webkit_website_data_manager_new(
-                    "base-data-directory", args.BaseCacheDirectory,
-                    IntPtr.Zero));
+                _dataManager = webkit_website_data_manager_new(
+                    "base-cache-directory", args.BaseCacheDirectory,
+                    IntPtr.Zero);
+                context = webkit_web_context_new_with_website_data_manager(_dataManager);
             }
             else
             {
                 context = webkit_web_context_new();
             }
+            _context = context;
 
             if (args.DisableCache)
             {
@@ -128,6 +138,7 @@ internal abstract class GtkWebViewAdapter : IWebViewAdapterWithFocus, IGtkWebVie
             WebViewHelper.BuildWebKitInvokeCSharpActionScript(),
             0, 0, IntPtr.Zero, IntPtr.Zero);
         webkit_user_content_manager_add_script(contentManager, script);
+        webkit_user_script_unref(script);
 
         g_object_ref_sink(WebViewHandle);
 
@@ -146,6 +157,7 @@ internal abstract class GtkWebViewAdapter : IWebViewAdapterWithFocus, IGtkWebVie
         _focusInSignal = new GtkSignal(WebViewHandle, "focus-in-event", s_focusInCallback, this);
         _focusOutSignal = new GtkSignal(WebViewHandle, "focus-out-event", s_focusOutCallback, this);
         _resourceLoadStarted = new GtkSignal(WebViewHandle, "resource-load-started", s_resourceLoadStartedCallback, this);
+        _processTerminatedSignal = new GtkSignal(WebViewHandle, "web-process-terminated", s_processTerminatedCallback, this);
     }
 
     public IntPtr WebViewHandle => _webViewHandle;
@@ -196,6 +208,7 @@ internal abstract class GtkWebViewAdapter : IWebViewAdapterWithFocus, IGtkWebVie
     public event EventHandler<WebResourceRequestedEventArgs>? WebResourceRequested;
     public event EventHandler? GotFocus;
     public event EventHandler<IWebViewAdapterWithFocus.LostFocusDirection>? LostFocus;
+    public event EventHandler<WebViewProcessTerminatedEventArgs>? ProcessTerminated;
 
     /// <summary>
     /// The GTK toplevel holding the web view, or zero when the adapter has none.
@@ -470,7 +483,11 @@ internal abstract class GtkWebViewAdapter : IWebViewAdapterWithFocus, IGtkWebVie
                 {
                     var args = new WebViewNavigationStartingEventArgs { Request = url };
                     WebViewDispatcher.Invoke(() => startedHandler.Invoke(adapter, args));
-                    return args.Cancel ? True : False;
+                    if (args.Cancel)
+                    {
+                        webkit_policy_decision_ignore(decision);
+                        return True;
+                    }
                 }
 
                 return False;
@@ -482,7 +499,11 @@ internal abstract class GtkWebViewAdapter : IWebViewAdapterWithFocus, IGtkWebVie
                 {
                     var args = new WebViewNewWindowRequestedEventArgs { Request = winUrl };
                     WebViewDispatcher.Invoke(() => windowHandler.Invoke(adapter, args));
-                    return args.Handled ? True : False;
+                    if (args.Handled)
+                    {
+                        webkit_policy_decision_ignore(decision);
+                        return True;
+                    }
                 }
 
                 return False;
@@ -629,6 +650,22 @@ internal abstract class GtkWebViewAdapter : IWebViewAdapterWithFocus, IGtkWebVie
                 this, _webViewHandle == IntPtr.Zero ? null : WebResourceRequested, request));
 
     [UnmanagedCallersOnly(CallConvs = [typeof(CallConvCdecl)])]
+    private static void ProcessTerminatedCallback(IntPtr webView, int reason, IntPtr data)
+    {
+        if (!GtkSignal.TryGetState<GtkWebViewAdapter>(data, out var adapter)
+            || adapter.ProcessTerminated is not { } handler)
+        {
+            return;
+        }
+
+        var reasonName = WebKitWebProcessTermination.GetReasonName(reason);
+        WebViewDispatcher.InvokeAsync(() =>
+        {
+            handler.Invoke(adapter, new WebViewProcessTerminatedEventArgs { Reason = reasonName });
+        });
+    }
+
+    [UnmanagedCallersOnly(CallConvs = [typeof(CallConvCdecl)])]
     private static void ResourceLoadStartedCallback(IntPtr widget, IntPtr resource, IntPtr request, IntPtr data)
     {
         if (!GtkSignal.TryGetState<GtkWebViewAdapter>(data, out var adapter)
@@ -719,6 +756,7 @@ internal abstract class GtkWebViewAdapter : IWebViewAdapterWithFocus, IGtkWebVie
             Interlocked.Exchange(ref _focusOutSignal, null)?.Dispose();
             Interlocked.Exchange(ref _scriptMessageReceivedSignal, null)?.Dispose();
             Interlocked.Exchange(ref _resourceLoadStarted, null)?.Dispose();
+            Interlocked.Exchange(ref _processTerminatedSignal, null)?.Dispose();
         }
 
         var webView = Interlocked.Exchange(ref _webViewHandle, IntPtr.Zero);
@@ -729,6 +767,18 @@ internal abstract class GtkWebViewAdapter : IWebViewAdapterWithFocus, IGtkWebVie
 
             gtk_widget_destroy(webView);
             g_object_unref(webView);
+        }
+
+        var context = Interlocked.Exchange(ref _context, IntPtr.Zero);
+        if (context != IntPtr.Zero)
+        {
+            g_object_unref(context);
+        }
+
+        var dataManager = Interlocked.Exchange(ref _dataManager, IntPtr.Zero);
+        if (dataManager != IntPtr.Zero)
+        {
+            g_object_unref(dataManager);
         }
     }
 

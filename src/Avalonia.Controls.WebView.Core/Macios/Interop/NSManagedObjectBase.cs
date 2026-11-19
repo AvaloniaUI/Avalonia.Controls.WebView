@@ -54,15 +54,11 @@ internal unsafe class NSManagedObjectBase : NSObject
     {
         if (disposing && _managedHandle.IsAllocated)
         {
-            // WebKit may still hold the native object and call it later, which must not reach a freed handle.
-            _ = SetIvarValue("_managedSelf", IntPtr.Zero);
+            // The native object can outlive the wrapper, and its callbacks must not read the freed handle.
+            SetIvarValue("_managedSelf", IntPtr.Zero);
+            _managedHandle.Free();
         }
         base.Dispose(disposing);
-        if (disposing)
-        {
-            if (_managedHandle.IsAllocated)
-                _managedHandle.Free();
-        }
     }
 
 #if DEBUG
