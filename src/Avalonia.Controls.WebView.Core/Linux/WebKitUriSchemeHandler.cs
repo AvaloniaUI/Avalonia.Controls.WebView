@@ -43,7 +43,7 @@ internal sealed class WebKitUriSchemeHandler
         new((delegate* unmanaged[Cdecl]<IntPtr, IntPtr, IntPtr, void>)&OnHeader);
 
     private static readonly Lazy<WebKitUriSchemeHandler> s_gtk = new(() => new WebKitUriSchemeHandler(
-        AvaloniaGtk.LoadLibrary(GtkInterop.LibWebKit), static action => AvaloniaGtk.RunOnGlibThreadAsync(action)));
+        AvaloniaGtk.LoadWebKit(), static action => AvaloniaGtk.RunOnGlibThreadAsync(action)));
 
     // WPE dispatches GLib on the UI thread.
     private static readonly Lazy<WebKitUriSchemeHandler> s_wpe = new(() => new WebKitUriSchemeHandler(

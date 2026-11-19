@@ -15,11 +15,9 @@ namespace Avalonia.Controls.Gtk;
 
 internal static partial class AvaloniaGtk
 {
-    private static readonly Dictionary<string, string[]> s_libraries;
-
     static AvaloniaGtk()
     {
-        var map = s_libraries = new Dictionary<string, string[]>
+        var map = new Dictionary<string, string[]>
         {
             [GtkInterop.LibGtk] = ["libgtk-3.so.0", "libgtk-3.so"],
             [GtkInterop.LibGdk] = ["libgdk-3.so.0", "libgdk-3.so"],
@@ -114,17 +112,13 @@ internal static partial class AvaloniaGtk
     }
 
     /// <summary>
-    /// Loads a library by its <see cref="GtkInterop"/> name, which NativeLibrary.Load doesn't resolve.
+    /// Loads the webkit2gtk that <see cref="GtkInterop.LibWebKit"/> resolves to.
     /// </summary>
-    public static IntPtr LoadLibrary(string name)
+    public static IntPtr LoadWebKit()
     {
-        foreach (var candidate in s_libraries[name])
-        {
-            if (NativeLibrary.TryLoad(candidate, out var handle))
-                return handle;
-        }
-        throw new DllNotFoundException(
-            $"Unable to load {name}, expected one of: {string.Join(',', s_libraries[name])}");
+        var ptr = LoadWebKit(typeof(AvaloniaGtk).Assembly, null);
+        return ptr != IntPtr.Zero ? ptr : throw new DllNotFoundException(
+            $"Unable to load {GtkInterop.LibWebKit}, expected one of: {string.Join(',', s_webKitCandidates)}");
     }
 
     /// <summary>
