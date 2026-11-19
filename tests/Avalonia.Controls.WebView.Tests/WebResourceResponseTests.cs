@@ -219,7 +219,19 @@ public class WebResourceResponseTests : HeadlessTestsBase
 
         Assert.Throws<ArgumentException>(() => args.CustomSchemes[0] = "https");
         Assert.Throws<ArgumentNullException>(() => args.CustomSchemes.Add(null!));
-        Assert.Equal(["app"], args.CustomSchemes);
+        Assert.Throws<ArgumentNullException>(() => args.CustomSchemes.Add((string)null!));
+        Assert.Equal([new WebViewCustomScheme("app")], args.CustomSchemes);
+    }
+
+    [Fact]
+    public void Custom_Scheme_Is_Lowercased_And_Validated()
+    {
+        WebViewCustomScheme scheme = "App";
+
+        Assert.Equal("app", scheme.Scheme);
+        Assert.Equal("app", scheme.ToString());
+        Assert.Equal(new WebViewCustomScheme("app"), scheme);
+        Assert.Throws<ArgumentException>(() => scheme with { Scheme = "https" });
     }
 
     [Fact]

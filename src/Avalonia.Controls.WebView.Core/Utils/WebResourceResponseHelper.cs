@@ -26,11 +26,11 @@ internal static class WebResourceResponseHelper
         SearchValues.Create("!#$%&'*+-.^_`|~0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz");
 
     /// <summary>
-    /// Returns <see cref="WebViewEnvironmentRequestedEventArgs.CustomSchemes"/> lowercased and without duplicates,
+    /// Returns <see cref="WebViewEnvironmentRequestedEventArgs.CustomSchemes"/> without duplicates,
     /// sorted so the order doesn't change the WebView2 environment.
     /// </summary>
     public static string[] GetCustomSchemes(WebViewEnvironmentRequestedEventArgs args) =>
-        args.CustomSchemes.Select(scheme => scheme.ToLowerInvariant()).Distinct().Order(StringComparer.Ordinal)
+        args.CustomSchemes.Select(scheme => scheme.Scheme).Distinct().Order(StringComparer.Ordinal)
             .ToArray();
 
     public static bool IsCustomScheme(Uri? uri, string[] schemes) =>

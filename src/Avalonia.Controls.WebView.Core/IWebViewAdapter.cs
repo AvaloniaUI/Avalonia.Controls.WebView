@@ -57,7 +57,7 @@ public abstract class WebViewEnvironmentRequestedEventArgs : EventArgs
     /// WebView2 web views that share a user data folder need the same schemes.
     /// Adding an invalid or built-in scheme, such as <c>https</c>, throws <see cref="ArgumentException"/>.
     /// </remarks>
-    public IList<string> CustomSchemes { get; } = new Utils.CustomSchemeCollection();
+    public IList<WebViewCustomScheme> CustomSchemes { get; } = new Utils.CustomSchemeCollection();
 
     /// <summary>
     /// Gets a deferral that can be used to delay the completion of the event.
@@ -163,6 +163,34 @@ public sealed class WebViewWebResourceResponse
     /// WebKitGTK and WPE don't play audio or video from custom schemes, a page can use a blob URL there.
     /// </remarks>
     public Stream? Content { get; init; }
+}
+
+/// <summary>
+/// A custom URI scheme, such as <c>app</c>, see <see cref="WebViewEnvironmentRequestedEventArgs.CustomSchemes"/>.
+/// Converts implicitly from a string.
+/// </summary>
+public sealed record WebViewCustomScheme
+{
+    private readonly string _scheme;
+
+    /// <summary>
+    /// Creates a custom scheme.
+    /// </summary>
+    /// <exception cref="ArgumentException">The scheme is invalid or built in, such as <c>https</c>.</exception>
+    public WebViewCustomScheme(string scheme) => _scheme = Utils.CustomSchemeCollection.Validate(scheme);
+
+    /// <summary>
+    /// Gets the scheme name, lowercased since schemes are case-insensitive.
+    /// </summary>
+    public string Scheme
+    {
+        get => _scheme;
+        init => _scheme = Utils.CustomSchemeCollection.Validate(value);
+    }
+
+    public static implicit operator WebViewCustomScheme(string scheme) => new(scheme);
+
+    public override string ToString() => _scheme;
 }
 
 public abstract class WebViewWebRequestHeaders : IReadOnlyDictionary<string, string>
