@@ -22,6 +22,9 @@ internal abstract partial class WebView2BaseAdapter(ICoreWebView2Controller cont
     : IWebViewAdapterWithCookieManager, IWebViewAdapterWithFocus, IWebViewAdapterWithProcessTermination,
     IWindowsWebView2PlatformHandle, IWebViewWithPrintWithOptions
 {
+    // Documented limit of ICoreWebView2::NavigateToString.
+    private const int MaxNavigateToStringBytes = 2 * 1024 * 1024;
+
     private EventHandler<WebResourceRequestedEventArgs>? _webResourceRequested;
     private Action? _subscriptions;
 
@@ -164,9 +167,6 @@ internal abstract partial class WebView2BaseAdapter(ICoreWebView2Controller cont
                 nameof(text), ex);
         }
     }
-
-    // Documented limit of ICoreWebView2::NavigateToString.
-    private const int MaxNavigateToStringBytes = 2 * 1024 * 1024;
 
     public bool Refresh()
     {
