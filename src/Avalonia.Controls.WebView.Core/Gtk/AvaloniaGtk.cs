@@ -112,6 +112,16 @@ internal static partial class AvaloniaGtk
     }
 
     /// <summary>
+    /// Loads the webkit2gtk that <see cref="GtkInterop.LibWebKit"/> resolves to.
+    /// </summary>
+    public static IntPtr LoadWebKit()
+    {
+        var ptr = LoadWebKit(typeof(AvaloniaGtk).Assembly, null);
+        return ptr != IntPtr.Zero ? ptr : throw new DllNotFoundException(
+            $"Unable to load {GtkInterop.LibWebKit}, expected one of: {string.Join(',', s_webKitCandidates)}");
+    }
+
+    /// <summary>
     /// Checks that GTK can initialize with the x11 GDK backend, which the GTK adapters require.
     /// GDK_BACKEND replaces the backend list, while Avalonia only filters it with
     /// gdk_set_allowed_backends("x11"), so any other explicit value makes gtk_init fail.
