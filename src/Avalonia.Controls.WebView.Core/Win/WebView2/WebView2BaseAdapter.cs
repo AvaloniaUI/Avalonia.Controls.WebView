@@ -5,6 +5,7 @@ using System.Net;
 using System.Runtime.InteropServices;
 using System.Runtime.InteropServices.Marshalling;
 using System.Runtime.Versioning;
+using System.Text;
 using System.Threading;
 using System.Threading.Tasks;
 using Windows.Win32;
@@ -21,6 +22,9 @@ internal abstract partial class WebView2BaseAdapter(ICoreWebView2Controller cont
     : IWebViewAdapterWithCookieManager, IWebViewAdapterWithFocus, IWebViewAdapterWithProcessTermination,
     IWindowsWebView2PlatformHandle, IWebViewWithPrintWithOptions
 {
+    // Documented limit of ICoreWebView2::NavigateToString.
+    private const int MaxNavigateToStringBytes = 2 * 1024 * 1024;
+
     private EventHandler<WebResourceRequestedEventArgs>? _webResourceRequested;
     private Action? _subscriptions;
 
@@ -149,7 +153,19 @@ internal abstract partial class WebView2BaseAdapter(ICoreWebView2Controller cont
 
     public void NavigateToString(string text, Uri? baseUri)
     {
-        TryGetWebView2()?.NavigateToString(text);
+        try
+        {
+            TryGetWebView2()?.NavigateToString(text);
+        }
+        // Surfaces as ArgumentException or COMException depending on the interop path.
+        catch (Exception ex) when (ex.HResult == HResult.EInvalidArg
+                                   && Encoding.UTF8.GetByteCount(text) > MaxNavigateToStringBytes)
+        {
+            throw new ArgumentException(
+                $"WebView2 does not support NavigateToString content larger than 2 MB ({MaxNavigateToStringBytes} bytes). " +
+                "Save the content to a file and call Navigate with its URI, or move large inline scripts and styles to separate files.",
+                nameof(text), ex);
+        }
     }
 
     public bool Refresh()
@@ -280,8 +296,8 @@ internal abstract partial class WebView2BaseAdapter(ICoreWebView2Controller cont
 
     private static class HResult
     {
-        // E_INVALIDARG (0x80070057): returned by MoveFocus when the controller rejects
-        // the call during async init or window-activation races.
+        // E_INVALIDARG (0x80070057): returned by MoveFocus during async init or window-activation races,
+        // and by NavigateToString for content over the size limit.
         public const int EInvalidArg = unchecked((int)0x80070057);
         // ERROR_INVALID_STATE (0x8007139F): observed in teardown-phase rejections.
         public const int EInvalidState = unchecked((int)0x8007139F);
