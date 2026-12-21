@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Generic;
 using System.IO;
+using System.Net;
 using System.Reflection;
 using Avalonia.Platform;
 
@@ -56,7 +57,7 @@ internal static class LocalContent
             path += "index.html";
 
         if (!s_files.TryGetValue(path, out var resourceName))
-            return new WebViewWebResourceResponse { StatusCode = 404 };
+            return new WebViewWebResourceResponse { StatusCode = HttpStatusCode.NotFound };
 
         return new WebViewWebResourceResponse
         {

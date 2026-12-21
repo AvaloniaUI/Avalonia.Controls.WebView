@@ -36,7 +36,7 @@ internal static class WebResourceResponseHelper
     public static bool IsCustomScheme(Uri? uri, string[] schemes) =>
         uri is { IsAbsoluteUri: true } && Array.IndexOf(schemes, uri.Scheme) >= 0;
 
-    public static WebViewWebResourceResponse NotFound() => new() { StatusCode = (int)HttpStatusCode.NotFound };
+    public static WebViewWebResourceResponse NotFound() => new() { StatusCode = HttpStatusCode.NotFound };
 
     /// <summary>
     /// The handler's response, or a 404 for an unanswered custom scheme request.
@@ -93,7 +93,7 @@ internal static class WebResourceResponseHelper
         WebViewWebResourceRequest request, WebViewWebResourceResponse response, bool engineSkipsToFirstByte = false,
         long maxOpenEndedLength = long.MaxValue)
     {
-        if (response is not { StatusCode: (int)HttpStatusCode.OK, Content: { CanSeek: true } content }
+        if (response is not { StatusCode: HttpStatusCode.OK, Content: { CanSeek: true } content }
             || request.Method != HttpMethod.Get
             || response.Headers.ContainsKey(HttpHeaderNames.ContentRange)
             || response.Headers.ContainsKey(HttpHeaderNames.ContentEncoding))
@@ -122,7 +122,7 @@ internal static class WebResourceResponseHelper
         var skipped = engineSkipsToFirstByte && range.From is not null ? first : 0;
         var partial = new WebViewWebResourceResponse
         {
-            StatusCode = (int)(satisfiable ? HttpStatusCode.PartialContent : HttpStatusCode.RequestedRangeNotSatisfiable),
+            StatusCode = satisfiable ? HttpStatusCode.PartialContent : HttpStatusCode.RequestedRangeNotSatisfiable,
             Content = satisfiable ? new RangeStream(content, start + first - skipped, last - first + 1 + skipped) : null
         };
         foreach (var header in response.Headers)
@@ -270,10 +270,10 @@ internal static class WebResourceResponseHelper
             && !reasonPhrase.AsSpan().ContainsAnyExceptInRange(' ', '~'))
             return reasonPhrase;
         // HttpResponseMessage fills in the standard phrase.
-        using var message = new HttpResponseMessage((HttpStatusCode)response.StatusCode);
+        using var message = new HttpResponseMessage(response.StatusCode);
         if (message.ReasonPhrase is { Length: > 0 } standard)
             return standard;
-        return response.StatusCode is >= 200 and < 300 ? "OK" : "Unknown";
+        return (int)response.StatusCode is >= 200 and < 300 ? "OK" : "Unknown";
     }
 
     /// <summary>

@@ -595,7 +595,7 @@ internal class AndroidWebViewAdapter : IWebViewAdapterWithFocus, IWebViewAdapter
                 return new WebResourceResponse(
                     mediaType,
                     charSet,
-                    response.StatusCode,
+                    (int)response.StatusCode,
                     WebResourceResponseHelper.GetReasonPhrase(response),
                     headers,
                     // The binding unwraps the invoker, so Java reads our stream.
@@ -610,8 +610,8 @@ internal class AndroidWebViewAdapter : IWebViewAdapterWithFocus, IWebViewAdapter
                 WebResourceResponseHelper.LogError(
                     "Failed to create the response for a web resource request: {Exception}", ex);
                 // Null would send the request to the network.
-                var error = new WebViewWebResourceResponse { StatusCode = (int)HttpStatusCode.InternalServerError };
-                return new WebResourceResponse(null, null, error.StatusCode,
+                var error = new WebViewWebResourceResponse { StatusCode = HttpStatusCode.InternalServerError };
+                return new WebResourceResponse(null, null, (int)error.StatusCode,
                     WebResourceResponseHelper.GetReasonPhrase(error), null, System.IO.Stream.Null);
             }
         }
@@ -633,7 +633,7 @@ internal class AndroidWebViewAdapter : IWebViewAdapterWithFocus, IWebViewAdapter
                 {
                 }
             }
-            if (size < 0 && response.StatusCode == (int)HttpStatusCode.OK
+            if (size < 0 && response.StatusCode == HttpStatusCode.OK
                 && headers.TryGetValue(HttpHeaderNames.ContentLength, out var value))
                 long.TryParse(value, System.Globalization.NumberStyles.None,
                     System.Globalization.CultureInfo.InvariantCulture, out size);

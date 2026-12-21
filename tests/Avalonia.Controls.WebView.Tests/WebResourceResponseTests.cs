@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Generic;
 using System.IO;
+using System.Net;
 using System.Runtime.InteropServices;
 using System.Text;
 using System.Threading.Tasks;
@@ -50,7 +51,7 @@ public class WebResourceResponseTests : HeadlessTestsBase
     public async Task Error_Status_Fails_The_Navigation()
     {
         var (webView, completed) = CreateWebView();
-        webView.WebResourceRequested += (_, e) => e.Response = new WebViewWebResourceResponse { StatusCode = 500 };
+        webView.WebResourceRequested += (_, e) => e.Response = new WebViewWebResourceResponse { StatusCode = HttpStatusCode.InternalServerError };
 
         webView.Source = new Uri("https://appassets.example/index.html");
 
@@ -250,7 +251,7 @@ public class WebResourceResponseTests : HeadlessTestsBase
     {
         var response = new WebViewWebResourceResponse { Headers = { ["content-type"] = "text/css" } };
 
-        Assert.Equal(200, response.StatusCode);
+        Assert.Equal(HttpStatusCode.OK, response.StatusCode);
         Assert.Equal("OK", WebResourceResponseHelper.GetReasonPhrase(response));
         Assert.Equal("text/css", response.Headers["Content-Type"]);
         Assert.Null(response.Content);
@@ -262,7 +263,7 @@ public class WebResourceResponseTests : HeadlessTestsBase
     [InlineData(600)]
     public void Invalid_Status_Codes_Are_Rejected(int statusCode)
     {
-        Assert.Throws<ArgumentOutOfRangeException>(() => new WebViewWebResourceResponse { StatusCode = statusCode });
+        Assert.Throws<ArgumentOutOfRangeException>(() => new WebViewWebResourceResponse { StatusCode = (HttpStatusCode)statusCode });
     }
 
     [Theory]
@@ -275,7 +276,7 @@ public class WebResourceResponseTests : HeadlessTestsBase
     [InlineData(404, "Não encontrado", "Not Found")]
     public void Reason_Phrase(int statusCode, string? reasonPhrase, string expected)
     {
-        var response = new WebViewWebResourceResponse { StatusCode = statusCode, ReasonPhrase = reasonPhrase };
+        var response = new WebViewWebResourceResponse { StatusCode = (HttpStatusCode)statusCode, ReasonPhrase = reasonPhrase };
 
         Assert.Equal(expected, WebResourceResponseHelper.GetReasonPhrase(response));
     }
@@ -402,7 +403,7 @@ public class WebResourceResponseTests : HeadlessTestsBase
 
         var partial = WebResourceResponseHelper.ApplyRange(Request(("Range", "bytes=2-")), response, maxOpenEndedLength: 3);
 
-        Assert.Equal(206, partial.StatusCode);
+        Assert.Equal(HttpStatusCode.PartialContent, partial.StatusCode);
         Assert.Equal("bytes 2-4/10", partial.Headers["Content-Range"]);
         Assert.Equal("3", partial.Headers["Content-Length"]);
         Assert.Equal("cde", Encoding.UTF8.GetString((await WebResourceResponseHelper.ReadContentAsync(partial.Content)).Span));
@@ -420,7 +421,7 @@ public class WebResourceResponseTests : HeadlessTestsBase
 
         var partial = WebResourceResponseHelper.ApplyRange(Request(("range", "bytes=2-4")), response);
 
-        Assert.Equal(206, partial.StatusCode);
+        Assert.Equal(HttpStatusCode.PartialContent, partial.StatusCode);
         Assert.Equal("bytes 2-4/10", partial.Headers["Content-Range"]);
         Assert.Equal("3", partial.Headers["Content-Length"]);
         Assert.Equal("audio/wav", partial.Headers["Content-Type"]);
@@ -455,7 +456,7 @@ public class WebResourceResponseTests : HeadlessTestsBase
 
         var unsatisfiable = WebResourceResponseHelper.ApplyRange(Request(("Range", "bytes=10-")), response);
 
-        Assert.Equal(416, unsatisfiable.StatusCode);
+        Assert.Equal(HttpStatusCode.RequestedRangeNotSatisfiable, unsatisfiable.StatusCode);
         Assert.Equal("bytes */10", unsatisfiable.Headers["Content-Range"]);
         Assert.Null(unsatisfiable.Content);
         Assert.False(content.CanRead);
@@ -472,7 +473,7 @@ public class WebResourceResponseTests : HeadlessTestsBase
         Assert.Same(notSeekable, WebResourceResponseHelper.ApplyRange(Request(("Range", "bytes=0-1")), notSeekable));
         Assert.False(notSeekable.Headers.ContainsKey("Accept-Ranges"));
 
-        var notFound = new WebViewWebResourceResponse { StatusCode = 404, Content = new MemoryStream(new byte[10]) };
+        var notFound = new WebViewWebResourceResponse { StatusCode = HttpStatusCode.NotFound, Content = new MemoryStream(new byte[10]) };
         Assert.Same(notFound, WebResourceResponseHelper.ApplyRange(Request(("Range", "bytes=0-1")), notFound));
 
         var post = Response(new MemoryStream(new byte[10]));
@@ -492,12 +493,12 @@ public class WebResourceResponseTests : HeadlessTestsBase
     }
 
     [Theory]
-    [InlineData("\"v1\"", 206)]
-    [InlineData("\"v2\"", 200)]
-    [InlineData("W/\"v1\"", 200)]
-    [InlineData("Tue, 13 Oct 2026 10:00:00 GMT", 206)]
-    [InlineData("Wed, 14 Oct 2026 10:00:00 GMT", 200)]
-    public void If_Range_Must_Match(string ifRange, int statusCode)
+    [InlineData("\"v1\"", HttpStatusCode.PartialContent)]
+    [InlineData("\"v2\"", HttpStatusCode.OK)]
+    [InlineData("W/\"v1\"", HttpStatusCode.OK)]
+    [InlineData("Tue, 13 Oct 2026 10:00:00 GMT", HttpStatusCode.PartialContent)]
+    [InlineData("Wed, 14 Oct 2026 10:00:00 GMT", HttpStatusCode.OK)]
+    public void If_Range_Must_Match(string ifRange, HttpStatusCode statusCode)
     {
         var response = new WebViewWebResourceResponse
         {

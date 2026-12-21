@@ -324,7 +324,7 @@ internal partial class HeadlessWebViewAdapter : IWebViewAdapterWithOffscreenBuff
             using var reader = new System.IO.StreamReader(stream, leaveOpen: true);
             content = await reader.ReadToEndAsync(ct);
         }
-        return new(response.StatusCode is >= 200 and < 300, content);
+        return new((int)response.StatusCode is >= 200 and < 300, content);
     }
 
     private Task<HeadlessWebViewEnvironmentRequestedEventArgs.HttpResult> DefaultHttpHandler(Uri uri)

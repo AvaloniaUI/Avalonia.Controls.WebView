@@ -89,7 +89,7 @@ internal static class WebView2ResourceResponse
         try
         {
             var nativeResponse = environment.CreateWebResourceResponse(
-                stream, response.StatusCode, WebResourceResponseHelper.GetReasonPhrase(response), GetHeaders(response));
+                stream, (int)response.StatusCode, WebResourceResponseHelper.GetReasonPhrase(response), GetHeaders(response));
             try
             {
                 e.SetResponse(nativeResponse);

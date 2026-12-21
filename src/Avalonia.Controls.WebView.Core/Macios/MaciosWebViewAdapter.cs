@@ -369,7 +369,7 @@ internal class MaciosWebViewAdapter : IWebViewAdapterWithFocus, IWebViewAdapterW
             if (ct.IsCancellationRequested)
                 return;
             using (var httpResponse = NSHTTPURLResponse.Create(
-                       nsUrl, response.StatusCode, WebResourceResponseHelper.GetValidHeaders(response)))
+                       nsUrl, (int)response.StatusCode, WebResourceResponseHelper.GetValidHeaders(response)))
             {
                 task.DidReceiveResponse(httpResponse);
             }

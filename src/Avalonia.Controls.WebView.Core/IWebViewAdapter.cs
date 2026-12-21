@@ -118,19 +118,19 @@ public sealed class WebResourceRequestedEventArgs : EventArgs
 /// </summary>
 public sealed class WebViewWebResourceResponse
 {
-    private readonly int _statusCode = (int)HttpStatusCode.OK;
+    private readonly HttpStatusCode _statusCode = HttpStatusCode.OK;
 
     /// <summary>
-    /// Gets the HTTP status code, from 100 to 599. Defaults to 200.
+    /// Gets the HTTP status code, from 100 to 599. Defaults to <see cref="HttpStatusCode.OK"/>.
     /// </summary>
     /// <remarks>
     /// Android WebView rejects redirect codes (300-399), so they become 500 there,
     /// and WKWebView, WebKitGTK and WPE don't follow them.
     /// </remarks>
-    public int StatusCode
+    public HttpStatusCode StatusCode
     {
         get => _statusCode;
-        init => _statusCode = value is >= 100 and <= 599 ?
+        init => _statusCode = value is >= (HttpStatusCode)100 and <= (HttpStatusCode)599 ?
             value :
             throw new ArgumentOutOfRangeException(nameof(value), value, "HTTP status codes range from 100 to 599.");
     }
