@@ -109,7 +109,14 @@ internal class BrowserIFrameAdapter : JSObjectControlHandle, IWebViewAdapter,
 
     public async Task<string?> InvokeScript(string script)
     {
-        return ScriptResultHelper.FromJson(await WebViewInterop.Eval(Object, script));
+        try
+        {
+            return ScriptResultHelper.FromJson(await WebViewInterop.Eval(Object, script));
+        }
+        catch (JSException ex)
+        {
+            throw new JavaScriptException(ex.Message, ex);
+        }
     }
 
     public void Navigate(Uri url)

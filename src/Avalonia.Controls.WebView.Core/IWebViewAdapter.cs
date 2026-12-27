@@ -345,6 +345,10 @@ internal interface IWebView
     ///     The order of object members and the form of types that JSON does not have, such as Date,
     ///     depend on the platform. Return JSON.stringify(value) from the script to control them.
     /// </returns>
+    /// <exception cref="JavaScriptException">
+    ///     The script failed. Not reported on Android and on old WebView2 runtimes,
+    ///     where the result of a failed script is null.
+    /// </exception>
     Task<string?> InvokeScript(string script);
 
     /// <summary>
