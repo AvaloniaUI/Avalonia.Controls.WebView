@@ -250,11 +250,13 @@ internal abstract partial class WebView2BaseAdapter(ICoreWebView2Controller cont
         }
 
         var printSettings = ((ICoreWebView2Environment6)webView.Environment()).CreatePrintSettings();
+        // WebView2 expects margins in inches.
+        const double pixelsPerInch = 96;
         // by default, remove margins to match GTK and Apple implementations
-        printSettings.put_MarginLeft(settings?.MarginLeft ?? 0);
-        printSettings.put_MarginRight(settings?.MarginRight ?? 0);
-        printSettings.put_MarginTop(settings?.MarginTop ?? 0);
-        printSettings.put_MarginBottom(settings?.MarginBottom ?? 0);
+        printSettings.put_MarginLeft((settings?.MarginLeft ?? 0) / pixelsPerInch);
+        printSettings.put_MarginRight((settings?.MarginRight ?? 0) / pixelsPerInch);
+        printSettings.put_MarginTop((settings?.MarginTop ?? 0) / pixelsPerInch);
+        printSettings.put_MarginBottom((settings?.MarginBottom ?? 0) / pixelsPerInch);
         printSettings.put_ShouldPrintHeaderAndFooter(false);
         // printSettings.put_ShouldPrintBackgrounds(false);
 
