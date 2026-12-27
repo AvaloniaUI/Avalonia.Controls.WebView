@@ -444,10 +444,10 @@ internal sealed unsafe class WpeWebViewAdapter
         string? strResult = null;
         if (!WpeInterop.jsc_value_is_undefined(jsValue) && !WpeInterop.jsc_value_is_null(jsValue))
         {
-            var strPtr = WpeInterop.jsc_value_to_string(jsValue);
+            var strPtr = WpeInterop.jsc_value_to_json(jsValue, 0);
             if (strPtr != IntPtr.Zero)
             {
-                strResult = Marshal.PtrToStringUTF8(strPtr);
+                strResult = ScriptResultHelper.FromJson(Marshal.PtrToStringUTF8(strPtr));
                 WpeInterop.g_free(strPtr);
             }
         }

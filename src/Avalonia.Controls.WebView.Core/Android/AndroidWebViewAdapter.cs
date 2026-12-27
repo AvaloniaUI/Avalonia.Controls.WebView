@@ -678,7 +678,7 @@ internal class AndroidJavaScriptValueCallback(TaskCompletionSource<string?> call
 {
     public void OnReceiveValue(Java.Lang.Object? value)
     {
-        callback.SetResult(value?.ToString());
+        callback.SetResult(ScriptResultHelper.FromJson(value?.ToString()));
     }
 }
 #endif

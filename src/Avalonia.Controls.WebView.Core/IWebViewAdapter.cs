@@ -337,6 +337,13 @@ internal interface IWebView
     /// <summary>
     ///     Executes the provided script in the top level document.
     /// </summary>
+    /// <returns>
+    ///     Result of the script, in the same form on all platforms:
+    ///     a string is returned as is, without JSON quotes;
+    ///     null and undefined are returned as null;
+    ///     any other value, such as a number, a boolean, an array or an object, is returned as JSON.
+    ///     A value that JSON represents as a string, such as a Date, is returned as that string.
+    /// </returns>
     Task<string?> InvokeScript(string script);
 
     /// <summary>

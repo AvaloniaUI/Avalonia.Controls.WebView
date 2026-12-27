@@ -573,7 +573,7 @@ internal abstract class GtkWebViewAdapter : IWebViewAdapterWithFocus, IGtkWebVie
         {
             try
             {
-                tcs.SetResult(GetValueFromJsResult(jsResult));
+                tcs.SetResult(ScriptResultHelper.FromJson(GetValueFromJsResult(jsResult, asJson: true)));
             }
             finally
             {
@@ -700,15 +700,15 @@ internal abstract class GtkWebViewAdapter : IWebViewAdapterWithFocus, IGtkWebVie
         headersWrapper.Dispose();
     }
 
-    private static string? GetValueFromJsResult(IntPtr jsResult)
+    private static string? GetValueFromJsResult(IntPtr jsResult, bool asJson = false)
     {
         var jsValue = webkit_javascript_result_get_js_value(jsResult);
-        if (jsValue == IntPtr.Zero)
+        if (jsValue == IntPtr.Zero || (asJson && jsc_value_is_undefined(jsValue) != 0))
         {
             return null;
         }
 
-        var p = jsc_value_to_string(jsValue);
+        var p = asJson ? jsc_value_to_json(jsValue, 0) : jsc_value_to_string(jsValue);
         if (p == IntPtr.Zero)
         {
             return null;

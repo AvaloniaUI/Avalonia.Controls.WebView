@@ -134,16 +134,16 @@ internal abstract partial class WebView2BaseAdapter(ICoreWebView2Controller cont
         return false;
     }
 
-    public Task<string?> InvokeScript(string scriptName)
+    public async Task<string?> InvokeScript(string scriptName)
     {
         if (TryGetWebView2() is { } webView2)
         {
             var handler = new WebView2ExecuteScriptCompletedHandler();
             webView2.ExecuteScript(scriptName, handler);
-            return handler.Result.Task;
+            return ScriptResultHelper.FromJson(await handler.Result.Task);
         }
 
-        return Task.FromResult<string?>(null);
+        return null;
     }
 
     public void Navigate(Uri url)
