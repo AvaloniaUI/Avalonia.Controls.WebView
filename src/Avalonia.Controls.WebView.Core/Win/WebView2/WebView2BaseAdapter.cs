@@ -138,6 +138,14 @@ internal abstract partial class WebView2BaseAdapter(ICoreWebView2Controller cont
     {
         if (TryGetWebView2() is { } webView2)
         {
+            if (webView2 is ICoreWebView2_21 webView21)
+            {
+                var resultHandler = new WebView2ExecuteScriptWithResultCompletedHandler();
+                webView21.ExecuteScriptWithResult(scriptName, resultHandler);
+                return ScriptResultHelper.FromJson(await resultHandler.Result.Task);
+            }
+
+            // Older runtimes report a failed script as null.
             var handler = new WebView2ExecuteScriptCompletedHandler();
             webView2.ExecuteScript(scriptName, handler);
             return ScriptResultHelper.FromJson(await handler.Result.Task);

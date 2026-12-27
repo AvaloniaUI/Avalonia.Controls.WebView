@@ -561,7 +561,7 @@ internal abstract class GtkWebViewAdapter : IWebViewAdapterWithFocus, IGtkWebVie
                 try
                 {
                     var exception = Marshal.PtrToStringAuto(err->Message);
-                    tcs.SetException(new Exception(exception));
+                    tcs.SetException(new JavaScriptException(exception ?? "Script failed"));
                 }
                 finally
                 {

@@ -342,8 +342,13 @@ internal interface IWebView
     ///     a string is returned as is, without JSON quotes;
     ///     null and undefined are returned as null;
     ///     any other value, such as a number, a boolean, an array or an object, is returned as JSON.
-    ///     A value that JSON represents as a string, such as a Date, is returned as that string.
+    ///     The order of object members and the form of types that JSON does not have, such as Date,
+    ///     depend on the platform. Return JSON.stringify(value) from the script to control them.
     /// </returns>
+    /// <exception cref="JavaScriptException">
+    ///     The script failed. Not reported on Android and on old WebView2 runtimes,
+    ///     where the result of a failed script is null.
+    /// </exception>
     Task<string?> InvokeScript(string script);
 
     /// <summary>

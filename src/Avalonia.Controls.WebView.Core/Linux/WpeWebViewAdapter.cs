@@ -434,9 +434,14 @@ internal sealed unsafe class WpeWebViewAdapter
         IntPtr error = IntPtr.Zero;
         var jsValue = WpeInterop.webkit_web_view_evaluate_javascript_finish(sourceObject, result, &error);
 
-        if (error != IntPtr.Zero || jsValue == IntPtr.Zero)
+        if (error != IntPtr.Zero)
         {
-            WpeRuntime.TakeErrorMessage(error);
+            tcs.TrySetException(new JavaScriptException(WpeRuntime.TakeErrorMessage(error) ?? "Script failed"));
+            return;
+        }
+
+        if (jsValue == IntPtr.Zero)
+        {
             tcs.TrySetResult(null);
             return;
         }
