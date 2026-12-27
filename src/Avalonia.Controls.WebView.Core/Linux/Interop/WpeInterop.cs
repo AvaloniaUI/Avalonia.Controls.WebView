@@ -316,6 +316,9 @@ internal static unsafe partial class WpeInterop
     public static partial IntPtr jsc_value_to_string(IntPtr value);
 
     [LibraryImport(LibWpeWebKit)]
+    public static partial IntPtr jsc_value_to_json(IntPtr value, uint indent);
+
+    [LibraryImport(LibWpeWebKit)]
     [return: MarshalAs(UnmanagedType.Bool)]
     public static partial bool jsc_value_is_undefined(IntPtr value);
 

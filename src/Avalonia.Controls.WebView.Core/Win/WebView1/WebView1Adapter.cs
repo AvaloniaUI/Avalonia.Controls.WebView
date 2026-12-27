@@ -136,14 +136,15 @@ internal sealed class WebView1Adapter(IWebViewControl control, IWebViewControlSi
         if (_webViewControl is null)
             return null;
 
-        using var args = new HStringIterator([script]);
+        // InvokeScriptAsync returns only string results, any other value is lost.
+        using var args = new HStringIterator([ScriptResultHelper.WrapWithJsonResult(script)]);
         using var command = new HStringInterop("eval");
 
         var operation = _webViewControl.InvokeScriptAsync(command.Handle, args);
         var handler = new HStringResultHandler();
         operation.put_Completed(handler);
 
-        return await handler.Task;
+        return ScriptResultHelper.FromJson(await handler.Task);
     }
 
     public void Navigate(Uri url)

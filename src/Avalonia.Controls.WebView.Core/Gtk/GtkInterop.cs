@@ -157,6 +157,12 @@ internal static unsafe partial class GtkInterop
     public static extern nint jsc_value_to_string(IntPtr value);
 
     [DllImport(LibWebKit)]
+    public static extern nint jsc_value_to_json(IntPtr value, uint indent);
+
+    [DllImport(LibWebKit)]
+    public static extern int jsc_value_is_undefined(IntPtr value);
+
+    [DllImport(LibWebKit)]
     public static extern nint webkit_user_message_get_name(IntPtr message);
 
     [DllImport(LibWebKit)]
