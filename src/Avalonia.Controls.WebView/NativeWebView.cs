@@ -766,7 +766,7 @@ namespace Avalonia.Xpf.Controls
                 }
                 adapter.DefaultBackground = background switch
                 {
-                    SolidColorBrush solid => new Avalonia.Media.Color(solid.Color.A, solid.Color.B, solid.Color.G, solid.Color.B),
+                    SolidColorBrush solid => new Avalonia.Media.Color(solid.Color.A, solid.Color.R, solid.Color.G, solid.Color.B),
                     // non-solid brush - try to emulate in OnRender with our own rendering
                     _ => Avalonia.Media.Colors.Transparent
                 };
