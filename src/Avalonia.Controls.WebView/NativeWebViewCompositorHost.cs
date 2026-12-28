@@ -27,6 +27,7 @@ internal class NativeWebViewCompositorHost(WebViewAdapter.CompositorHostAdapterF
     private CompositionCustomVisual? _customVisual;
     private BitmapFrameChain? _frameChain;
     private PixelSize _adapterSize;
+    private bool _hasPendingShortcut;
 
     static NativeWebViewCompositorHost()
     {
@@ -283,21 +284,26 @@ internal class NativeWebViewCompositorHost(WebViewAdapter.CompositorHostAdapterF
         if (TryGetAdapter() is not IWebViewAdapterWithOffscreenInput input)
             return;
 
-        if (!PageShortcuts.IsShortcut(e.Key, e.KeyModifiers))
-        {
-            e.Handled = input.KeyInput(press, e.PhysicalKey, e.KeySymbol, e.KeyModifiers);
-            return;
-        }
-
-        if (ShortcutPreview?.Invoke(e, press) == true)
+        _hasPendingShortcut = false;
+        var isShortcut = PageShortcuts.IsShortcut(e.Key, e.KeyModifiers);
+        if (isShortcut && ShortcutPreview?.Invoke(e, press) == true)
         {
             e.Handled = true;
             return;
         }
 
+        // Avalonia has already run the key bindings.
+        if (!isShortcut || PageShortcuts.IsNavigation(e.Key))
+        {
+            e.Handled = input.KeyInput(press, e.PhysicalKey, e.KeySymbol, e.KeyModifiers);
+            return;
+        }
+
+        _hasPendingShortcut = press;
         // The page gets the key after all handlers of the app, and before the next key.
         Dispatcher.UIThread.Post(() =>
         {
+            _hasPendingShortcut = false;
             if (!e.Handled && TryGetAdapter() == input)
                 input.KeyInput(press, e.PhysicalKey, e.KeySymbol, e.KeyModifiers);
         }, DispatcherPriority.Send);
@@ -310,6 +316,13 @@ internal class NativeWebViewCompositorHost(WebViewAdapter.CompositorHostAdapterF
 
     internal void SendText(TextInputEventArgs e)
     {
+        // X11 also has text for a shortcut that nobody handled. The page decides itself what the key does.
+        if (_hasPendingShortcut)
+        {
+            e.Handled = true;
+            return;
+        }
+
         if (e.Text is { Length: > 0 } && TryGetAdapter() is IWebViewAdapterWithOffscreenInput input)
         {
             e.Handled = input.TextInput(e.Text);

@@ -35,4 +35,11 @@ public class PageShortcutsTests
     [InlineData(0xDF, Key.Oem8)]
     public void Should_Map_Virtual_Keys(uint virtualKey, Key expected)
         => Assert.Equal(expected, VirtualKeyTransform.ToKey(virtualKey));
+
+    [Theory]
+    [InlineData(',', PhysicalKey.W, Key.OemComma)] // Dvorak
+    [InlineData('a', PhysicalKey.Q, Key.A)] // AZERTY
+    [InlineData(0x6C6, PhysicalKey.A, Key.A)] // Cyrillic
+    public void Should_Use_The_Keyboard_Layout_Of_X11(uint keyval, PhysicalKey physicalKey, Key expected)
+        => Assert.Equal(expected, Gtk.KeyTransform.ToKey(keyval, physicalKey));
 }

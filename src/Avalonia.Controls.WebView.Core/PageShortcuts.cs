@@ -17,6 +17,13 @@ internal static class PageShortcuts
                || key is >= Key.F1 and <= Key.F24);
 
     /// <summary>
+    /// Whether the controls around a web view use this key to move the focus or to scroll, with any modifiers. They would
+    /// take it from the page, so only key bindings see it.
+    /// </summary>
+    public static bool IsNavigation(Key key)
+        => key is Key.Tab or Key.Left or Key.Right or Key.Up or Key.Down or Key.PageUp or Key.PageDown or Key.Home or Key.End;
+
+    /// <summary>
     /// Raises the key event of a shortcut in the host, and returns whether the app handled it.
     /// </summary>
     public static bool Raise(Action<RoutedEventArgs>? input, bool press, Key key, PhysicalKey physicalKey, KeyModifiers modifiers)

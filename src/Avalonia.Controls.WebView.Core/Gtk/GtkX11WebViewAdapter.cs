@@ -7,6 +7,7 @@ using Avalonia.Input;
 using Avalonia.Interactivity;
 using Avalonia.Media;
 using Avalonia.Platform;
+using Avalonia.Threading;
 using static Avalonia.Controls.Gtk.GtkInterop;
 using static Avalonia.Controls.Gtk.AvaloniaGtk;
 using static Avalonia.Controls.Gtk.X11Interop;
@@ -125,7 +126,8 @@ internal sealed class GtkX11WebViewAdapter : GtkWebViewAdapter, IPlatformHandle,
     {
         var (key, physicalKey, modifiers) = FromGtk(e);
         var press = e.type == GdkEventType.GDK_KEY_PRESS;
-        WebViewDispatcher.InvokeAsync(() =>
+        // Unlike InvokeAsync, this reports an exception of the app like for any other key.
+        Dispatcher.UIThread.Post(() =>
         {
             var handled = false;
             try
@@ -136,7 +138,7 @@ internal sealed class GtkX11WebViewAdapter : GtkWebViewAdapter, IPlatformHandle,
             {
                 RunOnGlibThreadAsync(() => callback(handled));
             }
-        });
+        }, DispatcherPriority.Input);
     }
 
     private static (Key, PhysicalKey, KeyModifiers) FromGtk(in GdkEventKey e)

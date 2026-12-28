@@ -685,13 +685,18 @@ namespace Avalonia.Xpf.Controls
             // Avalonia does this for the keys that it gets from the system.
             if (obj is KeyEventArgs key && obj.RoutedEvent == KeyDownEvent)
                 RunKeyBindings(key);
-            element.RaiseEvent(obj);
+            // On macOS, the adapter decides which keys the page needs.
+            if (OperatingSystem.IsMacOS() || obj is not KeyEventArgs e || !Core.PageShortcuts.IsNavigation(e.Key))
+                element.RaiseEvent(obj);
 
             // If the page has the focus of the system, Avalonia may not have a focused element, and then OnLostFocus isn't called.
             if (focusManager?.GetFocusedElement() is { } newFocused && newFocused != focused && !IsKeyboardFocusWithin)
                 (TryGetAdapter() as Core.IWebViewAdapterWithFocus)?.ResignFocus();
 #elif WPF
-            if (obj is AvInput.KeyEventArgs key)
+            // XPF doesn't use the events that this raises to move the focus.
+            if (obj is AvInput.KeyEventArgs navigation && Core.PageShortcuts.IsNavigation(navigation.Key))
+                navigation.Handled = RaiseShortcut(navigation, navigation.RoutedEvent == AvInput.InputElement.KeyDownEvent);
+            else if (obj is AvInput.KeyEventArgs key)
                 RaiseWithModifiers(key.KeyModifiers, () => element?.RaiseEvent(obj));
             else
                 element?.RaiseEvent(obj);
@@ -966,6 +971,7 @@ namespace Avalonia.Xpf.Controls
             var host = s_getXpfHostDelegate(this) as AvInput.IInputElement;
             // Both enums have the same values.
             var missing = modifiers & ~(AvInput.KeyModifiers)Keyboard.Modifiers;
+            var focused = Keyboard.FocusedElement;
             RaiseModifiers(AvInput.InputElement.KeyDownEvent);
             try
             {
@@ -973,7 +979,17 @@ namespace Avalonia.Xpf.Controls
             }
             finally
             {
-                RaiseModifiers(AvInput.InputElement.KeyUpEvent);
+                // If the focus moved to another control, that control gets the release of the keys that the user still holds.
+                if (Keyboard.FocusedElement is not { } newFocused || newFocused == focused)
+                {
+                    // Alt opens the menu when it is released without another key.
+                    if (missing.HasFlag(AvInput.KeyModifiers.Alt))
+                    {
+                        RaiseKey(AvInput.InputElement.KeyDownEvent, AvInput.Key.RightCtrl, AvInput.PhysicalKey.ControlRight);
+                        RaiseKey(AvInput.InputElement.KeyUpEvent, AvInput.Key.RightCtrl, AvInput.PhysicalKey.ControlRight);
+                    }
+                    RaiseModifiers(AvInput.InputElement.KeyUpEvent);
+                }
             }
 
             void RaiseModifiers(global::Avalonia.Interactivity.RoutedEvent routedEvent)
@@ -986,9 +1002,12 @@ namespace Avalonia.Xpf.Controls
                 void RaiseModifier(AvInput.KeyModifiers modifier, AvInput.Key key, AvInput.PhysicalKey physicalKey)
                 {
                     if (missing.HasFlag(modifier))
-                        host?.RaiseEvent(new AvInput.KeyEventArgs { RoutedEvent = routedEvent, Key = key, PhysicalKey = physicalKey });
+                        RaiseKey(routedEvent, key, physicalKey);
                 }
             }
+
+            void RaiseKey(global::Avalonia.Interactivity.RoutedEvent routedEvent, AvInput.Key key, AvInput.PhysicalKey physicalKey)
+                => host?.RaiseEvent(new AvInput.KeyEventArgs { RoutedEvent = routedEvent, Key = key, PhysicalKey = physicalKey });
         }
 
         // The page has the keyboard focus. Only the logical focus of XPF has to follow.

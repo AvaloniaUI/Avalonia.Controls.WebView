@@ -11,6 +11,8 @@ internal static class VirtualKeyTransform
     private const int VK_MENU = 0x12;
     private const int VK_LWIN = 0x5B;
     private const int VK_RWIN = 0x5C;
+    private const int VK_LCONTROL = 0xA2;
+    private const int VK_RMENU = 0xA5;
 
     // Both enums have the keys of each range in the same order.
     public static Key ToKey(uint virtualKey) => virtualKey switch
@@ -38,10 +40,14 @@ internal static class VirtualKeyTransform
         var modifiers = KeyModifiers.None;
         if (IsDown(VK_SHIFT))
             modifiers |= KeyModifiers.Shift;
-        if (IsDown(VK_CONTROL))
-            modifiers |= KeyModifiers.Control;
-        if (IsDown(VK_MENU))
-            modifiers |= KeyModifiers.Alt;
+        // Windows reports AltGr as these two keys. It types characters, such as @.
+        if (!IsDown(VK_LCONTROL) || !IsDown(VK_RMENU))
+        {
+            if (IsDown(VK_CONTROL))
+                modifiers |= KeyModifiers.Control;
+            if (IsDown(VK_MENU))
+                modifiers |= KeyModifiers.Alt;
+        }
         if (IsDown(VK_LWIN) || IsDown(VK_RWIN))
             modifiers |= KeyModifiers.Meta;
         return modifiers;

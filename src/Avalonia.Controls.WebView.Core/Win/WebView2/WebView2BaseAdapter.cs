@@ -305,18 +305,33 @@ internal abstract partial class WebView2BaseAdapter(ICoreWebView2Controller cont
 
         var press = e.GetKeyEventKind() is COREWEBVIEW2_KEY_EVENT_KIND.COREWEBVIEW2_KEY_EVENT_KIND_KEY_DOWN
             or COREWEBVIEW2_KEY_EVENT_KIND.COREWEBVIEW2_KEY_EVENT_KIND_SYSTEM_KEY_DOWN;
-        // X11 uses the same scan codes with an offset, except for the extended keys.
+        // X11 uses the same scan codes with an offset, except for the extended keys and the keys after F12.
         var status = e.GetPhysicalKeyStatus();
-        var physicalKey = status.IsExtendedKey == 0
+        var physicalKey = status is { IsExtendedKey: 0, ScanCode: <= 0x58 }
             ? Gtk.KeyTransform.PhysicalKeyFromScanCode((ushort)(status.ScanCode + 8))
             : PhysicalKey.None;
 
         // The host also resigns when the page gets the focus, so this counts only while the app handles the shortcut.
         _hasResignedFocus = false;
-        var handled = PageShortcuts.Raise(Input, press, key, physicalKey, modifiers);
-        if (_hasResignedFocus)
-            ReturnFocusToHost();
-        return handled;
+        // The browser waits until it knows whether the key is handled. If the app opens a modal window, which processes
+        // messages while the handler runs, web views in it couldn't load.
+        var isRunning = true;
+        WebViewDispatcher.InvokeAsync(() =>
+        {
+            if (isRunning)
+                e.SetHandled(true);
+        });
+        try
+        {
+            var handled = PageShortcuts.Raise(Input, press, key, physicalKey, modifiers);
+            if (_hasResignedFocus)
+                ReturnFocusToHost();
+            return handled;
+        }
+        finally
+        {
+            isRunning = false;
+        }
     }
 
     private void SafeCallController(Action action)

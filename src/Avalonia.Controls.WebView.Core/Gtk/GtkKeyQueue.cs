@@ -12,10 +12,11 @@ namespace Avalonia.Controls.Gtk;
 /// <param name="showToApp">Shows a shortcut to the app, and calls back on the GTK thread with whether the app handled it.</param>
 internal sealed unsafe class GtkKeyQueue(Func<GdkEventKey, bool> isShortcut, Action<GdkEventKey, Action<bool>> showToApp) : IDisposable
 {
-    private const int MaxSentKeys = 32;
+    // Enough for the keys that repeat while a busy page doesn't answer.
+    private const int MaxSentKeys = 1024;
 
     private readonly Queue<IntPtr> _waitingKeys = new();
-    private readonly Queue<(GdkEventType, uint, ushort)> _sentKeys = new();
+    private readonly List<(GdkEventType, uint, ushort)> _sentKeys = [];
     private bool _isSending;
     private bool _isDisposed;
 
@@ -25,7 +26,7 @@ internal sealed unsafe class GtkKeyQueue(Func<GdkEventKey, bool> isShortcut, Act
     public bool HoldBack(GdkEvent* gdkEvent)
     {
         // WebKit sends a key that the page didn't handle to the window again, and has to get it back.
-        if (_isSending || _sentKeys.Contains(GetId(gdkEvent->key)))
+        if (_isSending || _sentKeys.Remove(GetId(gdkEvent->key)))
             return false;
 
         if (_waitingKeys.Count == 0 && !isShortcut(gdkEvent->key))
@@ -89,9 +90,9 @@ internal sealed unsafe class GtkKeyQueue(Func<GdkEventKey, bool> isShortcut, Act
 
     private void AddSentKey(in GdkEventKey key)
     {
-        _sentKeys.Enqueue(GetId(key));
+        _sentKeys.Add(GetId(key));
         if (_sentKeys.Count > MaxSentKeys)
-            _sentKeys.Dequeue();
+            _sentKeys.RemoveAt(0);
     }
 
     private static (GdkEventType, uint, ushort) GetId(in GdkEventKey key) => (key.type, key.time, key.hardware_keycode);
