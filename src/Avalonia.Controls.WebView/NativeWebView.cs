@@ -540,7 +540,8 @@ namespace Avalonia.Xpf.Controls
                 Core.WebViewAdapter.CompositorHostAdapterFactory comp when XpfCompositorHost.IsSupported =>
                     new XpfCompositorHost(new NativeWebViewCompositorHost(comp)),
 #else
-                Core.WebViewAdapter.CompositorHostAdapterFactory comp => new NativeWebViewCompositorHost(comp),
+                // Otherwise, Tab would stop twice in the web view.
+                Core.WebViewAdapter.CompositorHostAdapterFactory comp => new NativeWebViewCompositorHost(comp) { IsTabStop = false },
 #endif
                 Core.WebViewAdapter.NativeHostAdapterFactory native => new NativeWebViewControlHost(native),
                 Core.WebViewAdapter.UnavailableAdapterFactory unavailable =>
