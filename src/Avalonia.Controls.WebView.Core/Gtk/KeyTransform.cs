@@ -17,6 +17,8 @@ internal static class KeyTransform
     /// </summary>
     public static Key ToKey(uint keyval, PhysicalKey physicalKey) => keyval switch
     {
+        // French keyboards need Shift for digits, but shortcuts don't.
+        _ when physicalKey is >= PhysicalKey.Digit0 and <= PhysicalKey.Digit9 => physicalKey.ToQwertyKey(),
         >= 'a' and <= 'z' => Key.A + (int)(keyval - 'a'),
         >= 'A' and <= 'Z' => Key.A + (int)(keyval - 'A'),
         >= '0' and <= '9' => Key.D0 + (int)(keyval - '0'),

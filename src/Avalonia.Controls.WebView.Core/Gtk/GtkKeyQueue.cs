@@ -16,7 +16,7 @@ internal sealed unsafe class GtkKeyQueue(Func<GdkEventKey, bool> isShortcut, Act
     private const int MaxSentKeys = 1024;
 
     private readonly Queue<IntPtr> _waitingKeys = new();
-    private readonly List<(GdkEventType, uint, ushort)> _sentKeys = [];
+    private readonly Queue<(GdkEventType, uint, ushort)> _sentKeys = new();
     private bool _isSending;
     private bool _isDisposed;
 
@@ -26,7 +26,8 @@ internal sealed unsafe class GtkKeyQueue(Func<GdkEventKey, bool> isShortcut, Act
     public bool HoldBack(GdkEvent* gdkEvent)
     {
         // WebKit sends a key that the page didn't handle to the window again, and has to get it back.
-        if (_isSending || _sentKeys.Remove(GetId(gdkEvent->key)))
+        // An input method can do the same before that.
+        if (_isSending || _sentKeys.Contains(GetId(gdkEvent->key)))
             return false;
 
         if (_waitingKeys.Count == 0 && !isShortcut(gdkEvent->key))
@@ -90,9 +91,9 @@ internal sealed unsafe class GtkKeyQueue(Func<GdkEventKey, bool> isShortcut, Act
 
     private void AddSentKey(in GdkEventKey key)
     {
-        _sentKeys.Add(GetId(key));
+        _sentKeys.Enqueue(GetId(key));
         if (_sentKeys.Count > MaxSentKeys)
-            _sentKeys.RemoveAt(0);
+            _sentKeys.Dequeue();
     }
 
     private static (GdkEventType, uint, ushort) GetId(in GdkEventKey key) => (key.type, key.time, key.hardware_keycode);

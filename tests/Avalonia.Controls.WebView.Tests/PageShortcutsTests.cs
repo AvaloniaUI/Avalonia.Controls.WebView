@@ -39,6 +39,7 @@ public class PageShortcutsTests
     [Theory]
     [InlineData(',', PhysicalKey.W, Key.OemComma)] // Dvorak
     [InlineData('a', PhysicalKey.Q, Key.A)] // AZERTY
+    [InlineData('-', PhysicalKey.Digit6, Key.D6)] // AZERTY
     [InlineData(0x6C6, PhysicalKey.A, Key.A)] // Cyrillic
     public void Should_Use_The_Keyboard_Layout_Of_X11(uint keyval, PhysicalKey physicalKey, Key expected)
         => Assert.Equal(expected, Gtk.KeyTransform.ToKey(keyval, physicalKey));

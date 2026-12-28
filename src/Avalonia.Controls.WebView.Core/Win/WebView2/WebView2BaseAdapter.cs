@@ -312,14 +312,16 @@ internal abstract partial class WebView2BaseAdapter(ICoreWebView2Controller cont
             : PhysicalKey.None;
 
         // The host also resigns when the page gets the focus, so this counts only while the app handles the shortcut.
+        // Another shortcut can arrive during that, if the app processes messages.
+        var hadResignedFocus = _hasResignedFocus;
         _hasResignedFocus = false;
         // The browser waits until it knows whether the key is handled. If the app opens a modal window, which processes
         // messages while the handler runs, web views in it couldn't load.
         var isRunning = true;
         WebViewDispatcher.InvokeAsync(() =>
         {
-            if (isRunning)
-                e.SetHandled(true);
+            if (isRunning && !Disposed)
+                SafeCallController(() => e.SetHandled(true));
         });
         try
         {
@@ -331,6 +333,7 @@ internal abstract partial class WebView2BaseAdapter(ICoreWebView2Controller cont
         finally
         {
             isRunning = false;
+            _hasResignedFocus = hadResignedFocus;
         }
     }
 
@@ -371,7 +374,11 @@ internal abstract partial class WebView2BaseAdapter(ICoreWebView2Controller cont
     internal EventHandler<WebMessageReceivedEventArgs>? GetWebMessageReceived() => WebMessageReceived;
     internal EventHandler<WebResourceRequestedEventArgs>? GetWebResourceRequested() => _webResourceRequested;
     internal EventHandler<WebViewNewWindowRequestedEventArgs>? GetNewWindowRequested() => NewWindowRequested;
-    internal EventHandler? GetGotFocus() => GotFocus;
+    internal EventHandler? GetGotFocus()
+    {
+        _hasResignedFocus = false;
+        return GotFocus;
+    }
     internal EventHandler<IWebViewAdapterWithFocus.LostFocusDirection>? GetLostFocus() => LostFocus;
     internal EventHandler<WebViewProcessTerminatedEventArgs>? GetProcessTerminated() => ProcessTerminated;
 
