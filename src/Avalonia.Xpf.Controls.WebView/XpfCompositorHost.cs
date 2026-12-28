@@ -35,7 +35,7 @@ internal sealed class XpfCompositorHost : Decorator, INativeWebViewControlImpl
         // Avalonia doesn't see these properties of XPF, and would send input to a hidden page.
         control.IsVisible = IsVisible;
         IsVisibleChanged += OnIsVisibleChanged;
-        IsEnabledChanged += (_, _) => _control.IsEnabled = IsEnabled;
+        IsEnabledChanged += OnIsEnabledChanged;
         IsHitTestVisibleChanged += (_, _) => _control.IsHitTestVisible = IsHitTestVisible;
     }
 
@@ -93,8 +93,22 @@ internal sealed class XpfCompositorHost : Decorator, INativeWebViewControlImpl
 
     private void OnIsVisibleChanged(object sender, DependencyPropertyChangedEventArgs e)
     {
-        if (!IsVisible && _control.IsKeyboardFocusWithin)
-            Keyboard.Focus(null);
+        if (!IsVisible)
+            ReleaseKeyboardFocus();
         _control.IsVisible = IsVisible;
+    }
+
+    private void OnIsEnabledChanged(object sender, DependencyPropertyChangedEventArgs e)
+    {
+        if (!IsEnabled)
+            ReleaseKeyboardFocus();
+        _control.IsEnabled = IsEnabled;
+    }
+
+    // Gives the focus to the window, which wouldn't get keys otherwise.
+    private void ReleaseKeyboardFocus()
+    {
+        if (_control.IsKeyboardFocusWithin)
+            Keyboard.Focus(null);
     }
 }
