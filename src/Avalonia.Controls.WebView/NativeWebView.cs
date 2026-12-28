@@ -41,9 +41,9 @@ namespace Avalonia.Xpf.Controls
     // ReSharper disable RedundantNameQualifier
     public class NativeWebView : Control, Core.IWebView, Core.IWebViewHolder
     {
-        // XPF has no host for adapters that render offscreen.
+        // Adapters that render offscreen need a host from XPF, which WPF doesn't have.
 #if WPF
-        internal const bool SupportsCompositorHost = false;
+        internal static bool SupportsCompositorHost => XpfCompositorHost.IsSupported;
 #else
         internal const bool SupportsCompositorHost = true;
 #endif
@@ -94,6 +94,9 @@ namespace Avalonia.Xpf.Controls
         private bool _factoryStarted;
         private bool _isAttached;
         private bool _hostPublished;
+#if WPF
+        private bool _ignoreKeyboardFocus;
+#endif
 
         static NativeWebView()
         {
@@ -531,7 +534,10 @@ namespace Avalonia.Xpf.Controls
                 SupportsCompositorHost);
             INativeWebViewControlImpl controlHostImpl = adapterFactory switch
             {
-#if !WPF
+#if WPF
+                Core.WebViewAdapter.CompositorHostAdapterFactory comp when XpfCompositorHost.IsSupported =>
+                    new XpfCompositorHost(new NativeWebViewCompositorHost(comp)),
+#else
                 Core.WebViewAdapter.CompositorHostAdapterFactory comp => new NativeWebViewCompositorHost(comp),
 #endif
                 Core.WebViewAdapter.NativeHostAdapterFactory native => new NativeWebViewControlHost(native),
@@ -542,6 +548,10 @@ namespace Avalonia.Xpf.Controls
 
             controlHostImpl.AdapterCreated += ControlHostImplOnAdapterCreated;
             controlHostImpl.AdapterDestroyed += ControlHostImplOnAdapterDeinitialized;
+#if WPF
+            if (controlHostImpl is XpfCompositorHost xpfHost)
+                xpfHost.WebViewGotFocus += (_, _) => SetLogicalFocus();
+#endif
 
             _controlHostImplTcs.TrySetResult(controlHostImpl);
             AdapterInfo = _factoryInfo = adapterFactory?.Info ?? AvPlatform.WebViewAdapterInfo.PlatformNotSupported();
@@ -563,6 +573,10 @@ namespace Avalonia.Xpf.Controls
             AddVisualChild(visual);
             AddLogicalChild(visual);
             OnVisualChildrenChanged(visual, null);
+
+            // The web view could have got the focus before the host existed.
+            if (IsKeyboardFocused)
+                FocusCompositorHost();
 #endif
 
             ObserveAdapterFailure(controlHostImpl);
@@ -835,6 +849,50 @@ namespace Avalonia.Xpf.Controls
                 adapterWithFocus.Focus();
             }
         }
+
+#if WPF
+        protected override void OnGotKeyboardFocus(KeyboardFocusChangedEventArgs e)
+        {
+            base.OnGotKeyboardFocus(e);
+            if (e.NewFocus == this)
+                FocusCompositorHost();
+        }
+
+        // The page has the keyboard focus. Only the logical focus of XPF has to follow.
+        private void SetLogicalFocus()
+        {
+            _ignoreKeyboardFocus = true;
+            try
+            {
+                FocusManager.SetFocusedElement(FocusManager.GetFocusScope(this), this);
+            }
+            finally
+            {
+                _ignoreKeyboardFocus = false;
+            }
+        }
+
+        // FocusManager also requests the keyboard focus, which would take it from the page.
+        protected override void OnPreviewGotKeyboardFocus(KeyboardFocusChangedEventArgs e)
+        {
+            base.OnPreviewGotKeyboardFocus(e);
+            if (_ignoreKeyboardFocus && e.NewFocus == this)
+                e.Handled = true;
+        }
+
+        private void FocusCompositorHost()
+        {
+            if (TryGetImpl() is not XpfCompositorHost host)
+                return;
+
+            // After the current input event: otherwise, the Tab key that moved the focus here also moves it away from the page.
+            _ = Dispatcher.InvokeAsync(() =>
+            {
+                if (IsKeyboardFocused)
+                    host.FocusWebView();
+            }, DispatcherPriority.Input);
+        }
+#endif
 
 #if WPF
         protected override void OnLostFocus(RoutedEventArgs e)

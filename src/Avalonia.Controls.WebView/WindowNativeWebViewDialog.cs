@@ -46,7 +46,10 @@ namespace Avalonia.Xpf.Controls
             {
                 _controlHostImpl = await adapterFactory switch
                 {
-#if !WPF
+#if WPF
+                    Core.WebViewAdapter.CompositorHostAdapterFactory comp when XpfCompositorHost.IsSupported =>
+                        new XpfCompositorHost(new NativeWebViewCompositorHost(comp)),
+#else
                     Core.WebViewAdapter.CompositorHostAdapterFactory comp => new NativeWebViewCompositorHost(comp),
 #endif
                     Core.WebViewAdapter.NativeHostAdapterFactory native => new NativeWebViewControlHost(native),
