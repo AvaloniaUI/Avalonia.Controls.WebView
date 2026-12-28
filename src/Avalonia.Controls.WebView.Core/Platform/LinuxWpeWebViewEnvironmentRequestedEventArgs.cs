@@ -23,9 +23,10 @@ public sealed class LinuxWpeWebViewEnvironmentRequestedEventArgs : WebViewEnviro
     public string? CacheDirectory { get; set; }
 
     /// <summary>
-    /// Whether website data is kept only in memory, separately from other web views. The directories aren't used then.
+    /// Gets or sets a value indicating whether website data, such as cookies, is kept only in memory and not shared with other web views.
+    /// When set to true, <see cref="DataDirectory"/> and <see cref="CacheDirectory"/> are not used.
     /// </summary>
-    internal bool IsEphemeral { get; set; }
+    public bool IsEphemeral { get; set; }
 
     /// <summary>
     /// Gets or sets the rendering mode for WPE WebKit.

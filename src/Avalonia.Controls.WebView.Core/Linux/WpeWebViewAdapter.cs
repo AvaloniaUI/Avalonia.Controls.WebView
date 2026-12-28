@@ -34,6 +34,7 @@ internal sealed unsafe class WpeWebViewAdapter
     private float _currentDeviceScale;
     private Control? _parentControl;
     private bool _disposed;
+    private readonly WebKitLoadTracker _loadTracker = new();
 
     // Pin callback delegates to prevent GC
     private readonly GSignalCallback _loadChangedCallback;
@@ -182,6 +183,11 @@ internal sealed unsafe class WpeWebViewAdapter
             WpeInterop.webkit_settings_set_enable_developer_extras(settings, true);
         // 6. Get cookie manager
         _cookieManager = WpeInterop.webkit_network_session_get_cookie_manager(_networkSession);
+        if (args is { IsEphemeral: false, DataDirectory.Length: > 0 })
+        {
+            WpeInterop.webkit_cookie_manager_set_persistent_storage(
+                _cookieManager, WebKitCookies.GetStoragePath(args.DataDirectory), WebKitCookies.SqliteStorage);
+        }
 
         _currentSize = initialSize;
 
@@ -233,9 +239,10 @@ internal sealed unsafe class WpeWebViewAdapter
         var adapter = (WpeWebViewAdapter)GCHandle.FromIntPtr(userData).Target!;
         var uri = GetCurrentUri(webView);
 
+        var isSuccess = adapter._loadTracker.OnLoadChanged(loadEvent, uri?.OriginalString);
         switch (loadEvent)
         {
-            case WEBKIT_LOAD_FINISHED:
+            case WEBKIT_LOAD_FINISHED when isSuccess:
                 adapter.NavigationCompleted?.Invoke(adapter, new WebViewNavigationCompletedEventArgs { Request = uri, IsSuccess = true });
                 break;
         }
@@ -245,6 +252,9 @@ internal sealed unsafe class WpeWebViewAdapter
     {
         var adapter = (WpeWebViewAdapter)GCHandle.FromIntPtr(userData).Target!;
         var failingUri = Marshal.PtrToStringUTF8(failingUriPtr);
+        if (!adapter._loadTracker.OnLoadFailed(failingUri, ((GError*)error)->Code))
+            return 0;
+
         Uri.TryCreate(failingUri, UriKind.Absolute, out var uri);
         adapter.NavigationCompleted?.Invoke(adapter, new WebViewNavigationCompletedEventArgs { Request = uri, IsSuccess = false });
         return 0; // FALSE = don't suppress default handling

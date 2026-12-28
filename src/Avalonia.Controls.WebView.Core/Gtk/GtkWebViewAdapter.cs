@@ -31,6 +31,9 @@ internal abstract class GtkWebViewAdapter : IWebViewAdapterWithFocus, IGtkWebVie
     private static readonly unsafe IntPtr s_loadChangedCallback =
         new((delegate* unmanaged[Cdecl]<IntPtr, int, IntPtr, void>)&LoadChanged);
 
+    private static readonly unsafe IntPtr s_loadFailedCallback =
+        new((delegate* unmanaged[Cdecl]<IntPtr, int, IntPtr, GError*, IntPtr, int>)&LoadFailed);
+
     private static readonly unsafe IntPtr s_scriptCallback =
         new((delegate* unmanaged[Cdecl]<IntPtr, IntPtr, IntPtr, void>)&InvokeScriptCallback);
 
@@ -54,6 +57,7 @@ internal abstract class GtkWebViewAdapter : IWebViewAdapterWithFocus, IGtkWebVie
     private IntPtr _context;
     private IntPtr _dataManager;
     private GtkSignal? _loadChangedSignal;
+    private GtkSignal? _loadFailedSignal;
     private GtkSignal? _decidePolicySignal;
     private GtkSignal? _focusInSignal;
     private GtkSignal? _focusOutSignal;
@@ -62,6 +66,7 @@ internal abstract class GtkWebViewAdapter : IWebViewAdapterWithFocus, IGtkWebVie
     private GtkSignal? _processTerminatedSignal;
     private Uri _source = WebViewHelper.EmptyPage;
     private bool _hostFocusChange;
+    private readonly Linux.WebKitLoadTracker _loadTracker = new();
 
     protected GtkWebViewAdapter(GtkWebViewEnvironmentRequestedEventArgs args)
     {
@@ -106,6 +111,13 @@ internal abstract class GtkWebViewAdapter : IWebViewAdapterWithFocus, IGtkWebVie
             }
             _context = context;
 
+            if (args is { EphemeralDataManager: false, BaseDataDirectory.Length: > 0 })
+            {
+                webkit_cookie_manager_set_persistent_storage(
+                    webkit_web_context_get_cookie_manager(context),
+                    Linux.WebKitCookies.GetStoragePath(args.BaseDataDirectory),
+                    Linux.WebKitCookies.SqliteStorage);
+            }
             if (args.DisableCache)
             {
                 webkit_web_context_set_cache_model(context, 0 /*WEBKIT_CACHE_MODEL_DOCUMENT_VIEWER*/);
@@ -145,6 +157,7 @@ internal abstract class GtkWebViewAdapter : IWebViewAdapterWithFocus, IGtkWebVie
         }
 
         _loadChangedSignal = new GtkSignal(WebViewHandle, "load-changed", s_loadChangedCallback, this);
+        _loadFailedSignal = new GtkSignal(WebViewHandle, "load-failed", s_loadFailedCallback, this);
         _decidePolicySignal = new GtkSignal(WebViewHandle, "decide-policy", s_decidePolicyCallback, this);
         _focusInSignal = new GtkSignal(WebViewHandle, "focus-in-event", s_focusInCallback, this);
         _focusOutSignal = new GtkSignal(WebViewHandle, "focus-out-event", s_focusOutCallback, this);
@@ -342,13 +355,13 @@ internal abstract class GtkWebViewAdapter : IWebViewAdapterWithFocus, IGtkWebVie
 
     public async void Navigate(Uri url)
     {
-        var uri = url.ToString();
+        var uri = url.AbsoluteUri;
         await RunOnWebView(handle => webkit_web_view_load_uri(handle, uri)).ConfigureAwait(false);
     }
 
     public async void NavigateToString(string text, Uri? baseUri)
     {
-        var uri = baseUri?.ToString();
+        var uri = baseUri?.AbsoluteUri;
         await RunOnWebView(handle => webkit_web_view_load_html(handle, text, uri)).ConfigureAwait(false);
     }
 
@@ -474,7 +487,7 @@ internal abstract class GtkWebViewAdapter : IWebViewAdapterWithFocus, IGtkWebVie
                     Uri.TryCreate(urlStr, UriKind.Absolute, out var url))
                 {
                     var args = new WebViewNavigationStartingEventArgs { Request = url };
-                    WebViewDispatcher.Invoke(() => startedHandler.Invoke(adapter, args));
+                    InvokeOnUIThread(() => startedHandler.Invoke(adapter, args));
                     if (args.Cancel)
                     {
                         webkit_policy_decision_ignore(decision);
@@ -490,7 +503,7 @@ internal abstract class GtkWebViewAdapter : IWebViewAdapterWithFocus, IGtkWebVie
                     Uri.TryCreate(winUrlStr, UriKind.Absolute, out var winUrl))
                 {
                     var args = new WebViewNewWindowRequestedEventArgs { Request = winUrl };
-                    WebViewDispatcher.Invoke(() => windowHandler.Invoke(adapter, args));
+                    InvokeOnUIThread(() => windowHandler.Invoke(adapter, args));
                     if (args.Handled)
                     {
                         webkit_policy_decision_ignore(decision);
@@ -530,19 +543,43 @@ internal abstract class GtkWebViewAdapter : IWebViewAdapterWithFocus, IGtkWebVie
     [UnmanagedCallersOnly(CallConvs = [typeof(CallConvCdecl)])]
     private static void LoadChanged(IntPtr webView, int loadEvent, IntPtr data)
     {
-        if (!GtkSignal.TryGetState<GtkWebViewAdapter>(data, out var adapter)
-            || adapter.NavigationCompleted is not { } handler)
-        {
+        if (!GtkSignal.TryGetState<GtkWebViewAdapter>(data, out var adapter))
             return;
-        }
+
+        var isSuccess = adapter._loadTracker.OnLoadChanged(
+            loadEvent, Marshal.PtrToStringUTF8(webkit_web_view_get_uri(webView)));
 
         switch ((WebKitLoadEvent)loadEvent)
         {
             case WebKitLoadEvent.Committed:
                 adapter._source = adapter.GetSourceUnsafe();
-                WebViewDispatcher.InvokeAsync(() => handler.Invoke(adapter,
-                    new WebViewNavigationCompletedEventArgs { IsSuccess = true, Request = adapter._source }));
+                if (isSuccess)
+                    adapter.ReportNavigationCompleted(adapter._source, isSuccess: true);
                 break;
+        }
+    }
+
+    [UnmanagedCallersOnly(CallConvs = [typeof(CallConvCdecl)])]
+    private static unsafe int LoadFailed(IntPtr webView, int loadEvent, IntPtr failingUri, GError* error, IntPtr data)
+    {
+        if (GtkSignal.TryGetState<GtkWebViewAdapter>(data, out var adapter)
+            && Marshal.PtrToStringUTF8(failingUri) is var uriString
+            && adapter._loadTracker.OnLoadFailed(uriString, error->Code))
+        {
+            Uri.TryCreate(uriString, UriKind.Absolute, out var uri);
+            adapter.ReportNavigationCompleted(uri, isSuccess: false);
+        }
+
+        // WebKit shows its error page.
+        return False;
+    }
+
+    private void ReportNavigationCompleted(Uri? uri, bool isSuccess)
+    {
+        if (NavigationCompleted is { } handler)
+        {
+            WebViewDispatcher.InvokeAsync(() => handler.Invoke(this,
+                new WebViewNavigationCompletedEventArgs { IsSuccess = isSuccess, Request = uri }));
         }
     }
 
@@ -693,11 +730,8 @@ internal abstract class GtkWebViewAdapter : IWebViewAdapterWithFocus, IGtkWebVie
             }
         };
 
-        // DANGEROUS - if user accesses some of the GTK webview APIs inside of this callback, they WILL get deadlock.
-        // Because GTK threads is waiting for the sync UI Dispatcher call.
-        // While some of the sync webview APIs would wait for the GTK thread to return value (like, get_Url).
-        // TODO: what to do here? Can be replaced with InvokeAsync, but then headers won't be accessible
-        WebViewDispatcher.Invoke(() => handler.Invoke(adapter, args));
+        // Not asynchronous, because the headers are only valid during this callback.
+        InvokeOnUIThread(() => handler.Invoke(adapter, args));
 
         headersWrapper.Dispose();
     }
@@ -731,6 +765,7 @@ internal abstract class GtkWebViewAdapter : IWebViewAdapterWithFocus, IGtkWebVie
         if (disposing)
         {
             Interlocked.Exchange(ref _loadChangedSignal, null)?.Dispose();
+            Interlocked.Exchange(ref _loadFailedSignal, null)?.Dispose();
             Interlocked.Exchange(ref _decidePolicySignal, null)?.Dispose();
             Interlocked.Exchange(ref _focusInSignal, null)?.Dispose();
             Interlocked.Exchange(ref _focusOutSignal, null)?.Dispose();

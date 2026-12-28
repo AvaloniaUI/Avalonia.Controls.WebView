@@ -47,6 +47,12 @@ internal static unsafe partial class GtkInterop
     internal static extern IntPtr webkit_web_context_new_with_website_data_manager(IntPtr dataManager);
 
     [DllImport(LibWebKit)]
+    internal static extern IntPtr webkit_web_context_get_cookie_manager(IntPtr context);
+
+    [LibraryImport(LibWebKit, StringMarshalling = StringMarshalling.Utf8)]
+    internal static partial void webkit_cookie_manager_set_persistent_storage(IntPtr cookieManager, string filename, int storage);
+
+    [DllImport(LibWebKit)]
     internal static extern IntPtr webkit_web_context_new();
 
     [DllImport(LibWebKit)]

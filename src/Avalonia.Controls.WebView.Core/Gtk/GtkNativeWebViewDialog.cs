@@ -348,7 +348,7 @@ internal sealed class GtkNativeWebViewDialog : INativeWebViewDialog, IGtkWebView
         }
 
         var cancel = new CancelEventArgs();
-        WebViewDispatcher.Invoke(() => dialog.Closing?.Invoke(dialog, cancel));
+        InvokeOnUIThread(() => dialog.Closing?.Invoke(dialog, cancel));
         return cancel.Cancel ? True : False;
     }
 
