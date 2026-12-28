@@ -660,8 +660,19 @@ namespace Avalonia.Xpf.Controls
             {
                 // Avalonia may not have a focused element while the page has the focus of the system.
                 WithFocusOnGotFocus(sender, EventArgs.Empty);
-                TopLevel.GetTopLevel(this)?.FocusManager?.TryMoveFocus(
-                    e == Core.IWebViewAdapterWithFocus.LostFocusDirection.Next ? NavigationDirection.Next : NavigationDirection.Previous);
+                // IFocusManager.TryMoveFocus can move in the wrong direction or hang before Avalonia 12.1.1.
+                // Not raised on the web view itself, because an offscreen one would send the key to the page.
+                var tab = new KeyEventArgs
+                {
+                    RoutedEvent = KeyDownEvent,
+                    Key = Key.Tab,
+                    PhysicalKey = PhysicalKey.Tab,
+                    KeyModifiers = e == Core.IWebViewAdapterWithFocus.LostFocusDirection.Next ? KeyModifiers.None : KeyModifiers.Shift
+                };
+                (this.GetVisualParent() as InputElement)?.RaiseEvent(tab);
+                // If the web view isn't focusable, it doesn't notice that another control has the focus now.
+                if (tab.Handled && !IsKeyboardFocusWithin)
+                    (sender as Core.IWebViewAdapterWithFocus)?.ResignFocus();
             }
 #elif WPF
             switch (e)

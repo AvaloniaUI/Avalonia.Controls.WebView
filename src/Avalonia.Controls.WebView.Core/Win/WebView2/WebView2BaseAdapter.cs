@@ -288,11 +288,12 @@ internal abstract partial class WebView2BaseAdapter(ICoreWebView2Controller cont
     public void ResignFocus() => _hasResignedFocus = true;
 
     // The host moves only its own focus, so the page would still get the keys.
-    private void ReturnFocusToHost() => SafeCallController(() =>
+    // If the focus has already left the page's window, another web view can have it.
+    private void ReturnFocusToHost(HWND pageFocus) => SafeCallController(() =>
     {
         var parent = new HWND(controller.GetParentWindow());
         var focus = PInvoke.GetFocus();
-        if (!focus.IsNull && PInvoke.IsChild(parent, focus))
+        if (!focus.IsNull && focus == pageFocus && PInvoke.IsChild(parent, focus))
             PInvoke.SetFocus(PInvoke.GetAncestor(parent, GET_ANCESTOR_FLAGS.GA_ROOT));
     });
 
@@ -302,9 +303,10 @@ internal abstract partial class WebView2BaseAdapter(ICoreWebView2Controller cont
     internal bool OnMoveFocusRequested(IWebViewAdapterWithFocus.LostFocusDirection direction)
     {
         _hasResignedFocus = false;
+        var focus = PInvoke.GetFocus();
         LostFocus?.Invoke(this, direction);
         if (_hasResignedFocus)
-            ReturnFocusToHost();
+            ReturnFocusToHost(focus);
         return _hasResignedFocus;
     }
 
@@ -335,11 +337,12 @@ internal abstract partial class WebView2BaseAdapter(ICoreWebView2Controller cont
             if (isRunning && !Disposed)
                 SafeCallController(() => e.SetHandled(true));
         });
+        var focus = PInvoke.GetFocus();
         try
         {
             var handled = PageShortcuts.Raise(Input, press, key, physicalKey, modifiers);
             if (_hasResignedFocus)
-                ReturnFocusToHost();
+                ReturnFocusToHost(focus);
             return handled;
         }
         finally
