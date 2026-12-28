@@ -654,8 +654,15 @@ namespace Avalonia.Xpf.Controls
         private void WithFocusOnLostFocus(object? sender, Core.IWebViewAdapterWithFocus.LostFocusDirection e)
         {
             Core.WebViewDispatcher.VerifyAccess();
-            // TODO: add avalonia APIs once possible
-#if WPF
+#if AVALONIA
+            if (e != Core.IWebViewAdapterWithFocus.LostFocusDirection.Unknown)
+            {
+                // Avalonia may not have a focused element while the page has the focus of the system.
+                WithFocusOnGotFocus(sender, EventArgs.Empty);
+                TopLevel.GetTopLevel(this)?.FocusManager?.TryMoveFocus(
+                    e == Core.IWebViewAdapterWithFocus.LostFocusDirection.Next ? NavigationDirection.Next : NavigationDirection.Previous);
+            }
+#elif WPF
             switch (e)
             {
                 case Core.IWebViewAdapterWithFocus.LostFocusDirection.Next:

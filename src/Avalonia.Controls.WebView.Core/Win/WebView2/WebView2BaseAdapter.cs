@@ -296,6 +296,18 @@ internal abstract partial class WebView2BaseAdapter(ICoreWebView2Controller cont
             PInvoke.SetFocus(PInvoke.GetAncestor(parent, GET_ANCESTOR_FLAGS.GA_ROOT));
     });
 
+    /// <summary>
+    /// Asks the host to move the focus out of the page, and returns whether it did.
+    /// </summary>
+    internal bool OnMoveFocusRequested(IWebViewAdapterWithFocus.LostFocusDirection direction)
+    {
+        _hasResignedFocus = false;
+        LostFocus?.Invoke(this, direction);
+        if (_hasResignedFocus)
+            ReturnFocusToHost();
+        return _hasResignedFocus;
+    }
+
     internal bool OnAcceleratorKeyPressed(ICoreWebView2AcceleratorKeyPressedEventArgs e)
     {
         var key = VirtualKeyTransform.ToKey(e.GetVirtualKey());
@@ -379,7 +391,6 @@ internal abstract partial class WebView2BaseAdapter(ICoreWebView2Controller cont
         _hasResignedFocus = false;
         return GotFocus;
     }
-    internal EventHandler<IWebViewAdapterWithFocus.LostFocusDirection>? GetLostFocus() => LostFocus;
     internal EventHandler<WebViewProcessTerminatedEventArgs>? GetProcessTerminated() => ProcessTerminated;
 
     public async Task InitializeAsync(WindowsWebView2EnvironmentRequestedEventArgs environmentArgs)
