@@ -14,6 +14,12 @@ internal static class WebViewAdapter
     internal static readonly IReadOnlyList<WebViewAdapterType> LinuxDefaultOrder =
         [WebViewAdapterType.WpeWebKit, WebViewAdapterType.WebKitGtk];
 
+    internal static readonly IReadOnlyList<WebViewAdapterType> LinuxDialogDefaultOrder =
+        [WebViewAdapterType.WebKitGtk, WebViewAdapterType.WpeWebKit];
+
+    // WebKitGTK and WPE WebKit register GObject types with the same names, so a process can use only one of them.
+    private static WebViewAdapterType? s_usedLinuxWebKit;
+
     public static bool UseHeadless { get; set; }
 
     public abstract record AdapterFactory(WebViewAdapterInfo Info);
@@ -174,6 +180,12 @@ internal static class WebViewAdapter
 
             foreach (var type in adapterTypes)
             {
+                if (GetLinuxWebKitConflict(type) is { } conflict)
+                {
+                    unavailableInfo ??= conflict;
+                    continue;
+                }
+
                 if (type == WebViewAdapterType.WpeWebKit && Linux.WpeWebViewAdapter.IsAvailable())
                 {
                     var args = new LinuxWpeWebViewEnvironmentRequestedEventArgs(deferralManager);
@@ -181,7 +193,7 @@ internal static class WebViewAdapter
                     await deferralManager.WaitForDeferralsAsync();
 
 #pragma warning disable CS0618 // Type or member is obsolete
-                    if (hasExplicitPref || !args.PreferWebKitGtkInstead)
+                    if ((hasExplicitPref || !args.PreferWebKitGtkInstead) && TryUseLinuxWebKit(type))
 #pragma warning restore CS0618 // Type or member is obsolete
                     {
                         var builder = await Linux.WpeWebViewAdapter.CreateBuilder(args);
@@ -199,6 +211,9 @@ internal static class WebViewAdapter
                     var args = new GtkWebViewEnvironmentRequestedEventArgs(deferralManager);
                     environmentRequested(args);
                     await deferralManager.WaitForDeferralsAsync();
+                    if (!TryUseLinuxWebKit(type))
+                        continue;
+
                     if (args.ExperimentalOffscreen)
                     {
                         var builder = await Gtk.GtkOffscreenAvaloniaWebViewAdapter.CreateBuilder(args);
@@ -274,6 +289,30 @@ internal static class WebViewAdapter
         }
     }
 #endif
+
+    /// <summary>
+    /// Selects the WebKit library for the whole process. Returns false if the process already uses the other one.
+    /// </summary>
+    internal static bool TryUseLinuxWebKit(WebViewAdapterType type)
+    {
+        s_usedLinuxWebKit ??= type;
+        return s_usedLinuxWebKit == type;
+    }
+
+    /// <summary>
+    /// Returns why the process can't use a WebKit library because of the other one, or null if it can.
+    /// </summary>
+    internal static DetailedWebViewAdapterInfo? GetLinuxWebKitConflict(WebViewAdapterType type)
+        => s_usedLinuxWebKit is not { } used || used == type
+            ? null
+            : new DetailedWebViewAdapterInfo(
+                type,
+                WebViewEngine.WebKit,
+                Version: null,
+                IsSupported: true,
+                IsInstalled: false,
+                UnavailableReason: $"The process already uses {used}. {type} can't be used in the same process.",
+                SupportedScenarios: WebViewEmbeddingScenario.None);
 
     internal static IReadOnlyList<WebViewAdapterType> GetAdapterTypes(
         IReadOnlyList<WebViewAdapterType>? preferredOrder,
