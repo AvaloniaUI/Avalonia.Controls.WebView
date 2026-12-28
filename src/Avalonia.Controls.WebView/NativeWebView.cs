@@ -41,6 +41,13 @@ namespace Avalonia.Xpf.Controls
     // ReSharper disable RedundantNameQualifier
     public class NativeWebView : Control, Core.IWebView, Core.IWebViewHolder
     {
+        // XPF has no host for adapters that render offscreen.
+#if WPF
+        internal const bool SupportsCompositorHost = false;
+#else
+        internal const bool SupportsCompositorHost = true;
+#endif
+
         private bool _ignoreNavigation;
         private bool _ignoreFocusChanges;
         private object? _lastSource;
@@ -517,7 +524,8 @@ namespace Avalonia.Xpf.Controls
             var adapterPreference = AdapterPreference?.ToArray();
             var adapterFactory = await Core.WebViewAdapter.CreateFactory(
                 args => EnvironmentRequested?.Invoke(this, args),
-                adapterPreference);
+                adapterPreference,
+                SupportsCompositorHost);
             INativeWebViewControlImpl controlHostImpl = adapterFactory switch
             {
 #if !WPF

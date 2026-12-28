@@ -17,9 +17,6 @@ internal static class WebViewAdapter
     internal static readonly IReadOnlyList<WebViewAdapterType> LinuxDialogDefaultOrder =
         [WebViewAdapterType.WebKitGtk, WebViewAdapterType.WpeWebKit];
 
-    // WebKitGTK and WPE WebKit register GObject types with the same names, so a process can use only one of them.
-    private static WebViewAdapterType? s_usedLinuxWebKit;
-
     public static bool UseHeadless { get; set; }
 
     public abstract record AdapterFactory(WebViewAdapterInfo Info);
@@ -38,14 +35,18 @@ internal static class WebViewAdapter
     /// Selects an adapter and prepares its factory. Never throws:
     /// a failure is logged and returned as <see cref="UnavailableAdapterFactory"/>.
     /// </summary>
+    /// <param name="environmentRequested">Configures the environment of the adapter.</param>
+    /// <param name="adapterPreference">The adapters to try, or null for the default ones.</param>
+    /// <param name="supportsCompositorHost">Whether the caller can show a <see cref="CompositorHostAdapterFactory"/> on Linux.</param>
     public static async Task<AdapterFactory?> CreateFactory(
         Action<WebViewEnvironmentRequestedEventArgs> environmentRequested,
-        IReadOnlyList<WebViewAdapterType>? adapterPreference = null)
+        IReadOnlyList<WebViewAdapterType>? adapterPreference = null,
+        bool supportsCompositorHost = true)
     {
         // Kept separate from CreateFactoryCore: try/catch inside that method makes the platform compatibility analyzer run out of memory.
         try
         {
-            return await CreateFactoryCore(environmentRequested, adapterPreference);
+            return await CreateFactoryCore(environmentRequested, adapterPreference, supportsCompositorHost);
         }
         catch (Exception ex)
         {
@@ -58,7 +59,8 @@ internal static class WebViewAdapter
 #pragma warning disable CS1998 // Async method lacks 'await' operators and will run synchronously
     private static async Task<AdapterFactory?> CreateFactoryCore(
         Action<WebViewEnvironmentRequestedEventArgs> environmentRequested,
-        IReadOnlyList<WebViewAdapterType>? adapterPreference)
+        IReadOnlyList<WebViewAdapterType>? adapterPreference,
+        bool supportsCompositorHost)
 #pragma warning restore CS1998 // Async method lacks 'await' operators and will run synchronously
     {
         var deferralManager = new DeferralManager();
@@ -180,9 +182,12 @@ internal static class WebViewAdapter
 
             foreach (var type in adapterTypes)
             {
+                if (type == WebViewAdapterType.WpeWebKit && !supportsCompositorHost)
+                    continue;
+
                 if (GetLinuxWebKitConflict(type) is { } conflict)
                 {
-                    unavailableInfo ??= conflict;
+                    unavailableInfo ??= conflict.DetailedInfo;
                     continue;
                 }
 
@@ -193,12 +198,20 @@ internal static class WebViewAdapter
                     await deferralManager.WaitForDeferralsAsync();
 
 #pragma warning disable CS0618 // Type or member is obsolete
-                    if ((hasExplicitPref || !args.PreferWebKitGtkInstead) && TryUseLinuxWebKit(type))
+                    var preferWebKitGtk = args.PreferWebKitGtkInstead;
 #pragma warning restore CS0618 // Type or member is obsolete
+                    if (hasExplicitPref || !preferWebKitGtk || GetLinuxWebKitConflict(WebViewAdapterType.WebKitGtk) is not null)
                     {
+                        // Another web view can have selected the other library during the deferral.
+                        if (!Linux.LinuxWebKitSelection.Current.TrySelect(type))
+                        {
+                            unavailableInfo ??= GetLinuxWebKitConflict(type)?.DetailedInfo;
+                            continue;
+                        }
+
                         var builder = await Linux.WpeWebViewAdapter.CreateBuilder(args);
                         return new CompositorHostAdapterFactory(
-                            builder,
+                            AllowOtherWebKitOnFailure(builder, type),
                             Linux.WpeWebViewAdapter.GetWpeInfo());
                     }
                 }
@@ -211,18 +224,21 @@ internal static class WebViewAdapter
                     var args = new GtkWebViewEnvironmentRequestedEventArgs(deferralManager);
                     environmentRequested(args);
                     await deferralManager.WaitForDeferralsAsync();
-                    if (!TryUseLinuxWebKit(type))
+                    if (!Linux.LinuxWebKitSelection.Current.TrySelect(type))
+                    {
+                        unavailableInfo ??= GetLinuxWebKitConflict(type)?.DetailedInfo;
                         continue;
+                    }
 
-                    if (args.ExperimentalOffscreen)
+                    if (args.ExperimentalOffscreen && supportsCompositorHost)
                     {
                         var builder = await Gtk.GtkOffscreenAvaloniaWebViewAdapter.CreateBuilder(args);
-                        return new CompositorHostAdapterFactory(builder,
+                        return new CompositorHostAdapterFactory(AllowOtherWebKitOnFailure(builder, type),
                             Gtk.GtkWebViewAdapter.GetWebKitGtkInfo(WebViewEmbeddingScenario.OffscreenRenderer));
                     }
 
                     var nativeBuilder = await Gtk.GtkX11WebViewAdapter.CreateBuilder(args);
-                    return new NativeHostAdapterFactory(nativeBuilder, Gtk.GtkWebViewAdapter.GetWebKitGtkInfo());
+                    return new NativeHostAdapterFactory(AllowOtherWebKitOnFailure(nativeBuilder, type), Gtk.GtkWebViewAdapter.GetWebKitGtkInfo());
                 }
             }
         }
@@ -232,6 +248,34 @@ internal static class WebViewAdapter
     }
 
 #if !ANDROID && !BROWSER
+    private static OffscreenWebViewAdapterBuilder AllowOtherWebKitOnFailure(OffscreenWebViewAdapterBuilder builder, WebViewAdapterType type)
+        => async parent =>
+        {
+            try
+            {
+                return await builder(parent);
+            }
+            catch
+            {
+                Linux.LinuxWebKitSelection.Current.OnFailed(type);
+                throw;
+            }
+        };
+
+    private static NativeWebViewAdapterBuilder AllowOtherWebKitOnFailure(NativeWebViewAdapterBuilder builder, WebViewAdapterType type)
+        => (parent, createChild) =>
+        {
+            try
+            {
+                return builder(parent, createChild);
+            }
+            catch
+            {
+                Linux.LinuxWebKitSelection.Current.OnFailed(type);
+                throw;
+            }
+        };
+
     // Kept out of CreateFactory: try/catch inside that method makes the platform compatibility analyzer run out of memory.
     [SupportedOSPlatform("windows6.1")]
     private static async Task<AdapterFactory> CreateWebView2Factory(WindowsWebView2EnvironmentRequestedEventArgs args)
@@ -290,29 +334,17 @@ internal static class WebViewAdapter
     }
 #endif
 
-    /// <summary>
-    /// Selects the WebKit library for the whole process. Returns false if the process already uses the other one.
-    /// </summary>
-    internal static bool TryUseLinuxWebKit(WebViewAdapterType type)
-    {
-        s_usedLinuxWebKit ??= type;
-        return s_usedLinuxWebKit == type;
-    }
-
-    /// <summary>
-    /// Returns why the process can't use a WebKit library because of the other one, or null if it can.
-    /// </summary>
-    internal static DetailedWebViewAdapterInfo? GetLinuxWebKitConflict(WebViewAdapterType type)
-        => s_usedLinuxWebKit is not { } used || used == type
-            ? null
-            : new DetailedWebViewAdapterInfo(
+    internal static UnavailableAdapterFactory? GetLinuxWebKitConflict(WebViewAdapterType type)
+        => Linux.LinuxWebKitSelection.Current.GetConflict(type) is { } reason
+            ? new UnavailableAdapterFactory(new DetailedWebViewAdapterInfo(
                 type,
                 WebViewEngine.WebKit,
                 Version: null,
                 IsSupported: true,
                 IsInstalled: false,
-                UnavailableReason: $"The process already uses {used}. {type} can't be used in the same process.",
-                SupportedScenarios: WebViewEmbeddingScenario.None);
+                UnavailableReason: reason,
+                SupportedScenarios: WebViewEmbeddingScenario.None))
+            : null;
 
     internal static IReadOnlyList<WebViewAdapterType> GetAdapterTypes(
         IReadOnlyList<WebViewAdapterType>? preferredOrder,

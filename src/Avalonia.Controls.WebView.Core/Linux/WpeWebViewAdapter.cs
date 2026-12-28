@@ -108,7 +108,14 @@ internal sealed unsafe class WpeWebViewAdapter
             : new WpeLegacyViewBackend(initialSize);
         _backend.FrameReady = OnFrameReady;
 
-        if (args.DataDirectory != null || args.CacheDirectory != null)
+        LinuxWebKitSelection.Current.OnLoading(WebViewAdapterType.WpeWebKit);
+
+        if (args.IsEphemeral)
+        {
+            _networkSession = WpeInterop.webkit_network_session_new_ephemeral();
+            _ownsNetworkSession = true;
+        }
+        else if (args.DataDirectory != null || args.CacheDirectory != null)
         {
             _networkSession = WpeInterop.webkit_network_session_new(args.DataDirectory, args.CacheDirectory);
             _ownsNetworkSession = true;

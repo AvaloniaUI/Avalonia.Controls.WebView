@@ -198,6 +198,9 @@ internal static unsafe partial class WpeInterop
     [LibraryImport(LibWpeWebKit)]
     public static partial IntPtr webkit_network_session_get_default();
 
+    [LibraryImport(LibWpeWebKit)]
+    public static partial IntPtr webkit_network_session_new_ephemeral();
+
     [LibraryImport(LibWpeWebKit, StringMarshalling = StringMarshalling.Utf8)]
     public static partial IntPtr webkit_network_session_new(string? dataDirectory, string? cacheDirectory);
 
@@ -259,6 +262,10 @@ internal static unsafe partial class WpeInterop
 
     [LibraryImport(LibGLib)]
     public static partial IntPtr g_main_context_new();
+
+    [LibraryImport(LibGLib)]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    public static partial bool g_main_context_is_owner(IntPtr context);
 
     [LibraryImport(LibGLib)]
     public static partial void g_main_context_push_thread_default(IntPtr context);

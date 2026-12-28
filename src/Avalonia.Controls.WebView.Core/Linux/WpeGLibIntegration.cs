@@ -33,8 +33,11 @@ internal static class WpeGLibIntegration
         s_webKitPump.Start();
 
         // WebKit registers the app on the accessibility bus. The requests arrive in the default context, and
-        // a client waits forever without an answer. The GTK thread answers them, if there is one.
-        new Pump(WpeInterop.g_main_context_default()).Start();
+        // a client waits forever without an answer. The GTK thread answers them, if there is one, or the
+        // main loop of Avalonia, if it is the one of GLib.
+        var defaultContext = WpeInterop.g_main_context_default();
+        if (!WpeInterop.g_main_context_is_owner(defaultContext))
+            new Pump(defaultContext, maxTimeout: 500).Start();
     }
 
     public static void Wakeup() => s_webKitPump?.Wakeup();
@@ -48,7 +51,12 @@ internal static class WpeGLibIntegration
     /// Waits for events of a GLib context on a background thread, and dispatches them on the UI thread.
     /// The context isn't owned during the wait, so that another thread can start to run it.
     /// </summary>
-    private sealed unsafe class Pump(IntPtr context)
+    /// <param name="context">The GLib context.</param>
+    /// <param name="maxTimeout">
+    /// The longest wait in milliseconds, or -1. GLib doesn't wake up a context without an owner when another
+    /// thread adds a source to it.
+    /// </param>
+    private sealed unsafe class Pump(IntPtr context, int maxTimeout = -1)
     {
         // The UI thread writes these in Prepare, then the poll thread reads them. They never do it at the same time.
         private GPollFD* _fds;
@@ -60,7 +68,9 @@ internal static class WpeGLibIntegration
 
         public void Start()
         {
+#pragma warning disable CA1416 // Platform compatibility — this class is only used on Linux
             new Thread(PollThreadProc) { IsBackground = true, Name = "GLib-Poll" }.Start();
+#pragma warning restore CA1416
             Prepare();
         }
 
@@ -84,7 +94,7 @@ internal static class WpeGLibIntegration
                 _fds = (GPollFD*)NativeMemory.Realloc(_fds, (nuint)(_fdsCapacity * sizeof(GPollFD)));
             }
 
-            _timeout = timeout;
+            _timeout = timeout < 0 || (maxTimeout >= 0 && timeout > maxTimeout) ? maxTimeout : timeout;
             WpeInterop.g_main_context_release(context);
             _prepared.Set();
         }

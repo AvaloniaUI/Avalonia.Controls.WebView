@@ -156,6 +156,9 @@ namespace Avalonia.Xpf.Controls
                 else if (args is GtkWebViewEnvironmentRequestedEventArgs gtkWebView
                          && options.NonPersistent)
                     gtkWebView.EphemeralDataManager = true;
+                else if (args is LinuxWpeWebViewEnvironmentRequestedEventArgs wpeWebView
+                         && options.NonPersistent)
+                    wpeWebView.IsEphemeral = true;
                 else if (args is AndroidWebViewEnvironmentRequestedEventArgs androidWebView
                          && options.NonPersistent)
                 {

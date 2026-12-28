@@ -549,7 +549,8 @@ namespace Avalonia.Xpf.Controls
                     {
                         var factory = await Core.WebViewAdapter.CreateFactory(
                             args => EnvironmentRequested?.Invoke(this, args),
-                            [type]);
+                            [type],
+                            NativeWebView.SupportsCompositorHost);
                         if (factory is not null and not Core.WebViewAdapter.UnavailableAdapterFactory)
                         {
                             linuxDialog = new WindowNativeWebViewDialog(Task.FromResult<Core.WebViewAdapter.AdapterFactory?>(factory));
@@ -563,15 +564,23 @@ namespace Avalonia.Xpf.Controls
                         if (!Core.Gtk.GtkWebViewAdapter.GetWebKitGtkInfo().IsInstalled)
                             continue;
 
-                        if (!Core.WebViewAdapter.TryUseLinuxWebKit(type))
+                        if (!Core.Linux.LinuxWebKitSelection.Current.TrySelect(type))
                         {
-                            unavailableFactory ??= new Core.WebViewAdapter.UnavailableAdapterFactory(
-                                Core.WebViewAdapter.GetLinuxWebKitConflict(type)!);
+                            unavailableFactory ??= Core.WebViewAdapter.GetLinuxWebKitConflict(type);
                             continue;
                         }
 
-                        linuxDialog = await GtkNativeWebViewDialog.CreateAsync(
-                            args => EnvironmentRequested?.Invoke(this, args));
+                        try
+                        {
+                            linuxDialog = await GtkNativeWebViewDialog.CreateAsync(
+                                args => EnvironmentRequested?.Invoke(this, args));
+                        }
+                        catch
+                        {
+                            Core.Linux.LinuxWebKitSelection.Current.OnFailed(type);
+                            throw;
+                        }
+
                         break;
                     }
                 }
@@ -583,7 +592,8 @@ namespace Avalonia.Xpf.Controls
                 // Don't await factoryTask here, we want to get Window accessible as early as possible
                 var factoryTask = Core.WebViewAdapter.CreateFactory(
                     args => EnvironmentRequested?.Invoke(this, args),
-                    adapterPreference);
+                    adapterPreference,
+                    NativeWebView.SupportsCompositorHost);
                 dialogImpl = new WindowNativeWebViewDialog(factoryTask);
             }
 #endif
