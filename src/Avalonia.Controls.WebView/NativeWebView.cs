@@ -108,6 +108,9 @@ namespace Avalonia.Xpf.Controls
 
         public NativeWebView()
         {
+#if WPF
+            PresentationSource.AddSourceChangedHandler(this, OnSourceChanged);
+#endif
             _navigationCompleted += (_, e) =>
             {
                 var source = e.Request ?? Core.WebViewHelper.EmptyPage;
@@ -498,10 +501,10 @@ namespace Avalonia.Xpf.Controls
             base.OnDetachedFromVisualTree(e);
         }
 #elif WPF
-        protected override void OnVisualParentChanged(DependencyObject oldParent)
+        // A parent isn't enough: XAML can add the control to one before the app sets its properties and events.
+        private void OnSourceChanged(object sender, SourceChangedEventArgs e)
         {
-            base.OnVisualParentChanged(oldParent);
-            _isAttached = VisualTreeHelper.GetParent(this) is not null;
+            _isAttached = e.NewSource is not null;
             if (_isAttached)
                 OnAttached();
         }
@@ -749,19 +752,7 @@ namespace Avalonia.Xpf.Controls
 
         private void OnIsVisibleChanged(object? sender, DependencyPropertyChangedEventArgs e)
         {
-            _ = Dispatcher.InvokeAsync(() => TryGetAdapter()?.SizeChanged(PixelSize.FromSizeWithDpi(new Size(RenderSize.Width, RenderSize.Height), VisualTreeHelper.GetDpi(this).DpiScaleX)), DispatcherPriority.Background);
-        }
-
-        protected override void OnRenderSizeChanged(SizeChangedInfo sizeInfo)
-        {
-            base.OnRenderSizeChanged(sizeInfo);
-            TryGetAdapter()?.SizeChanged(PixelSize.FromSizeWithDpi(new Size(sizeInfo.NewSize.Width, sizeInfo.NewSize.Height), VisualTreeHelper.GetDpi(this).DpiScaleX));
-        }
-
-        protected override void OnDpiChanged(DpiScale oldDpi, DpiScale newDpi)
-        {
-            base.OnDpiChanged(oldDpi, newDpi);
-            TryGetAdapter()?.SizeChanged(PixelSize.FromSizeWithDpi(new Size(RenderSize.Width, RenderSize.Height), newDpi.DpiScaleX));
+            _ = Dispatcher.InvokeAsync(() => TryGetAdapter()?.SizeChanged(PixelSize.FromSize(new Size(RenderSize.Width, RenderSize.Height), VisualTreeHelper.GetDpi(this).DpiScaleX)), DispatcherPriority.Background);
         }
 
         private void EnsureBackground(Brush? background)

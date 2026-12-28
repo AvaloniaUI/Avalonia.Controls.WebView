@@ -7,6 +7,7 @@ using Core = Avalonia.Controls;
 #if WPF
 using Avalonia.Controls;
 using System.Windows;
+using System.Windows.Media;
 using System.Windows.Threading;
 using NativeControlHost = AvaloniaUI.Xpf.WpfAbstractions.NativeControlHost;
 #elif AVALONIA
@@ -148,6 +149,9 @@ namespace Avalonia.Xpf.Controls
             {
                 _ = Dispatcher.UIThread.InvokeAsync(TryUpdateNativeControlPosition);
             }
+#elif WPF
+            // The size could have been set before the adapter was created.
+            UpdateAdapterSize();
 #endif
         }
 
@@ -170,6 +174,28 @@ namespace Avalonia.Xpf.Controls
 
             _adapterSize = pixelSize;
             adapter.SizeChanged(pixelSize);
+        }
+#elif WPF
+        protected override void OnRenderSizeChanged(SizeChangedInfo sizeInfo)
+        {
+            base.OnRenderSizeChanged(sizeInfo);
+            UpdateAdapterSize(sizeInfo.NewSize, VisualTreeHelper.GetDpi(this));
+        }
+
+        protected override void OnDpiChanged(DpiScale oldDpi, DpiScale newDpi)
+        {
+            base.OnDpiChanged(oldDpi, newDpi);
+            UpdateAdapterSize(RenderSize, newDpi);
+        }
+
+        internal void UpdateAdapterSize() => UpdateAdapterSize(RenderSize, VisualTreeHelper.GetDpi(this));
+
+        // Native control host only moves and resizes the native handle, the adapter needs to be notified separately.
+        private void UpdateAdapterSize(System.Windows.Size size, DpiScale dpi)
+        {
+            var pixelSize = PixelSize.FromSize(new Avalonia.Size(size.Width, size.Height), dpi.DpiScaleX);
+            if (pixelSize.Width > 0 && pixelSize.Height > 0)
+                TryGetAdapter()?.SizeChanged(pixelSize);
         }
 #endif
 
