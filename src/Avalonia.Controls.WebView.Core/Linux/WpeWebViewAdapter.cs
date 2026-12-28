@@ -2,6 +2,7 @@ using System;
 using System.Collections.Generic;
 using System.Net;
 using System.Runtime.InteropServices;
+using System.Text;
 using System.Threading;
 using System.Threading.Tasks;
 using Avalonia.Controls.Linux.Interop;
@@ -529,12 +530,18 @@ internal sealed unsafe class WpeWebViewAdapter
 
     private string? _lastKeySymbol; // Track last key press symbol to avoid double text input
 
+    // Avalonia reports no symbol for some keys, for example Shift+1. Such a key waits for its text.
+    private (PhysicalKey Key, uint Keycode, uint Modifiers)? _keyWithoutSymbol;
+    private (PhysicalKey Key, uint Keysym) _keyFromText;
+
     public bool KeyInput(bool press, PhysicalKey physical, string? symbol, KeyModifiers modifiers)
     {
         if (_backend is null || _disposed) return false;
 
         if (press)
             _lastKeySymbol = symbol;
+
+        _keyWithoutSymbol = null;
 
         var xkbKeycode = PhysicalKeyToXkb(physical);
         if (xkbKeycode == 0) return false;
@@ -547,6 +554,19 @@ internal sealed unsafe class WpeWebViewAdapter
         {
             var codepoint = (uint)char.ConvertToUtf32(symbol, 0);
             keysym = _backend.UnicodeToKeysym(codepoint);
+        }
+
+        if (keysym == 0)
+        {
+            if (press && (modifiers & (KeyModifiers.Control | KeyModifiers.Alt | KeyModifiers.Meta)) == 0)
+            {
+                // Not handled, otherwise Avalonia doesn't report the text.
+                _keyWithoutSymbol = (physical, xkbKeycode, MapModifiers(modifiers));
+                return false;
+            }
+
+            if (!press && _keyFromText.Key == physical)
+                keysym = _keyFromText.Keysym;
         }
 
         _backend.KeyInput(press, keysym, xkbKeycode, MapModifiers(modifiers));
@@ -566,6 +586,18 @@ internal sealed unsafe class WpeWebViewAdapter
             return false;
         }
         _lastKeySymbol = null;
+
+        if (_keyWithoutSymbol is { } key
+            && _backend is not null
+            && Rune.TryGetRuneAt(text, 0, out var rune)
+            && rune.Utf16SequenceLength == text.Length)
+        {
+            _keyWithoutSymbol = null;
+            _keyFromText = (key.Key, _backend.UnicodeToKeysym((uint)rune.Value));
+            _backend.KeyInput(true, _keyFromText.Keysym, key.Keycode, key.Modifiers);
+            WpeGLibIntegration.Wakeup();
+            return true;
+        }
 
         // Inject composed text into the focused element via JavaScript.
         // Escape backslashes and single quotes for the JS string literal.

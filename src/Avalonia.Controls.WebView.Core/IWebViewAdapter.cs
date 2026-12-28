@@ -172,6 +172,11 @@ internal interface INativeWebViewDialog : IDisposable
     event EventHandler<WebViewAdapterEventArgs>? AdapterDestroyed;
 
     /// <summary>
+    /// Sets if the window can take the focus when it opens. Only for windows that do it without <see cref="Focus"/>.
+    /// </summary>
+    bool ShowFocused { set { } }
+
+    /// <summary>
     /// Opens the WebView dialog.
     /// </summary>
     void Show();

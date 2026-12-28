@@ -288,6 +288,9 @@ internal static unsafe partial class GtkInterop
     internal static extern void gtk_window_set_modal(IntPtr window, bool modal);
 
     [DllImport(LibGtk)]
+    internal static extern void gtk_window_set_focus_on_map(IntPtr window, bool setting);
+
+    [DllImport(LibGtk)]
     internal static extern void gtk_window_set_transient_for(IntPtr window, IntPtr parent);
 
     [DllImport(LibGtk)]

@@ -337,7 +337,9 @@ namespace Avalonia.Xpf.Controls
         /// <inheritdoc cref="Core.INativeWebViewDialog.Show()"/>
         public async void Show()
         {
-            (await GetOrInitialize()).Show();
+            var impl = await GetOrInitialize();
+            impl.ShowFocused = ShowFocused;
+            impl.Show();
             OnShown();
         }
 
@@ -354,6 +356,7 @@ namespace Avalonia.Xpf.Controls
 #endif
         {
             var impl = await GetOrInitialize();
+            impl.ShowFocused = ShowFocused;
 
             // Not stored in _initialDefaultBackground, so the owner is still resolved again on the next Show call.
             if (_initialDefaultBackground is null)
