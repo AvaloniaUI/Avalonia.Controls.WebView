@@ -140,8 +140,8 @@ internal sealed unsafe class WpeWebViewAdapter
             _userContentManager = WpeInterop.g_object_ref(viewContentManager);
         }
 
-        // 1. Start GLib pump (WebKit needs it for internal IPC)
-        WpeGLibIntegration.Start();
+        // 1. Make sure that the GLib pump runs (WebKit needs it for internal IPC)
+        WpeGLibIntegration.AddView();
 
         // Pump a few iterations to let WebKit finish internal setup
         var ctx = WpeInterop.g_main_context_default();
@@ -852,13 +852,12 @@ internal sealed unsafe class WpeWebViewAdapter
         _backend?.Dispose();
         _backend = null;
 
-        // Pump GLib iterations to let WebKit/WPE finalize Wayland resource cleanup
-        // before we stop the GLib integration and tear down the context.
+        // Pump GLib iterations to let WebKit/WPE finalize Wayland resource cleanup.
         var ctx = WpeInterop.g_main_context_default();
         for (int i = 0; i < 10; i++)
             WpeInterop.g_main_context_iteration(ctx, false);
 
-        WpeGLibIntegration.Stop();
+        WpeGLibIntegration.RemoveView();
 
         if (_selfHandle.IsAllocated)
             _selfHandle.Free();
