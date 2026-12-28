@@ -65,6 +65,8 @@ internal abstract class GtkWebViewAdapter : IWebViewAdapterWithFocus, IGtkWebVie
 
     protected GtkWebViewAdapter(GtkWebViewEnvironmentRequestedEventArgs args)
     {
+        Linux.LinuxWebKitSelection.Current.OnLoading(WebViewAdapterType.WebKitGtk);
+
         IntPtr context;
         if (args.EphemeralDataManager
             || args.BaseDataDirectory is { Length: >0}

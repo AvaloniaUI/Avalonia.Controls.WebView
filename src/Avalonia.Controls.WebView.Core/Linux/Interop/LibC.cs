@@ -12,15 +12,6 @@ internal static unsafe partial class LibC
 
     [LibraryImport("libc")]
     public static partial int poll(GPollFD* fds, nint nfds, int timeout);
-
-    [LibraryImport("libc")]
-    public static partial int eventfd(uint initval, int flags);
-
-    [LibraryImport("libc")]
-    public static partial nint write(int fd, void* buf, nint count);
-
-    [LibraryImport("libc")]
-    public static partial int close(int fd);
 }
 
 /// <summary>

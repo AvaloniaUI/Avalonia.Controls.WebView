@@ -90,6 +90,7 @@ internal sealed unsafe class WpeWebViewAdapter
     {
         _parentControl = parent;
         Dispatcher.UIThread.VerifyAccess();
+        WpeGLibIntegration.EnsureStarted();
 
         _selfHandle = GCHandle.Alloc(this);
         var selfPtr = GCHandle.ToIntPtr(_selfHandle);
@@ -107,7 +108,15 @@ internal sealed unsafe class WpeWebViewAdapter
             : new WpeLegacyViewBackend(initialSize);
         _backend.FrameReady = OnFrameReady;
 
-        if (args.DataDirectory != null || args.CacheDirectory != null)
+        LinuxWebKitSelection.Current.OnLoading(WebViewAdapterType.WpeWebKit);
+        WpeGLibIntegration.EnsureDefaultContextServed();
+
+        if (args.IsEphemeral)
+        {
+            _networkSession = WpeInterop.webkit_network_session_new_ephemeral();
+            _ownsNetworkSession = true;
+        }
+        else if (args.DataDirectory != null || args.CacheDirectory != null)
         {
             _networkSession = WpeInterop.webkit_network_session_new(args.DataDirectory, args.CacheDirectory);
             _ownsNetworkSession = true;
@@ -140,13 +149,9 @@ internal sealed unsafe class WpeWebViewAdapter
             _userContentManager = WpeInterop.g_object_ref(viewContentManager);
         }
 
-        // 1. Start GLib pump (WebKit needs it for internal IPC)
-        WpeGLibIntegration.Start();
-
-        // Pump a few iterations to let WebKit finish internal setup
-        var ctx = WpeInterop.g_main_context_default();
+        // 1. Pump a few iterations to let WebKit finish internal setup
         for (int i = 0; i < 10; i++)
-            WpeInterop.g_main_context_iteration(ctx, false);
+            WpeGLibIntegration.Iterate(false);
 
         // 2. Attach the view backend
         _currentDeviceScale = (float)(TopLevel.GetTopLevel(_parentControl!)?.RenderScaling ?? 1.0);
@@ -690,9 +695,8 @@ internal sealed unsafe class WpeWebViewAdapter
     {
         if (!task.IsCompleted && Dispatcher.UIThread.CheckAccess())
         {
-            var ctx = WpeInterop.g_main_context_default();
             while (!task.IsCompleted)
-                WpeInterop.g_main_context_iteration(ctx, true);
+                WpeGLibIntegration.Iterate(true);
         }
 
         WpeGLibIntegration.Wakeup();
@@ -852,13 +856,9 @@ internal sealed unsafe class WpeWebViewAdapter
         _backend?.Dispose();
         _backend = null;
 
-        // Pump GLib iterations to let WebKit/WPE finalize Wayland resource cleanup
-        // before we stop the GLib integration and tear down the context.
-        var ctx = WpeInterop.g_main_context_default();
+        // Pump GLib iterations to let WebKit/WPE finalize Wayland resource cleanup.
         for (int i = 0; i < 10; i++)
-            WpeInterop.g_main_context_iteration(ctx, false);
-
-        WpeGLibIntegration.Stop();
+            WpeGLibIntegration.Iterate(false);
 
         if (_selfHandle.IsAllocated)
             _selfHandle.Free();

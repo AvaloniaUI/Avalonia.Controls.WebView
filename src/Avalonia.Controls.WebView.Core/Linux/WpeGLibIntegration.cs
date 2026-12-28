@@ -1,5 +1,4 @@
 using System;
-using System.Runtime.CompilerServices;
 using System.Runtime.InteropServices;
 using System.Threading;
 using Avalonia.Controls.Linux.Interop;
@@ -8,229 +7,126 @@ using Avalonia.Threading;
 namespace Avalonia.Controls.Linux;
 
 /// <summary>
-/// Integrates the GLib main context with the Avalonia UI thread using the proper
-/// prepare → query → poll → check → dispatch cycle.
-///
-/// A background thread performs the blocking poll() on GLib's file descriptors,
-/// then posts check + dispatch back to the Avalonia UI thread. This avoids the
-/// fixed-interval DispatcherTimer and gives event-driven, low-latency processing.
-///
-/// Reference-counted — multiple WPE views share one integration instance.
+/// Runs the GLib event sources of WPE WebKit on the Avalonia UI thread.
 /// </summary>
-internal static unsafe class WpeGLibIntegration
+/// <remarks>
+/// WebKit has a context of its own. It aborts the process if another thread runs its sources, and Avalonia has
+/// a GTK thread that runs the default context of the process.
+/// </remarks>
+internal static class WpeGLibIntegration
 {
-    private const ushort PollIn = 1; // POLLIN
+    private static Pump? s_webKitPump;
+    private static Pump? s_defaultPump;
 
-    private static int s_refCount;
-    private static IntPtr s_mainContext;
-    private static Thread? s_pollThread;
-    private static volatile bool s_running;
-    private static bool s_contextAcquired;
-
-    // Shutdown signaling via eventfd — added to the poll set so the poll thread
-    // wakes immediately when Stop() is called, regardless of GLib timeout.
-    private static int s_shutdownFd = -1;
-
-    // Unmanaged buffer for GPollFD entries returned by g_main_context_query.
-    // Only accessed sequentially: UI thread writes (prepare/query), then poll thread
-    // reads (poll), then UI thread reads (check/dispatch), then repeat.
-    private static GPollFD* s_fds;
-    private static int s_fdsCapacity;
-    private static int s_nFds;
-    private static int s_timeout;
-    private static int s_maxPriority;
-
-    // Separate unmanaged buffer used by the poll thread. Sized to s_fdsCapacity + 1
-    // (extra slot for the shutdown eventfd). Avoids stackalloc in a loop.
-    private static GPollFD* s_pollBuf;
-
-    // Handshake: UI thread sets this after prepare+query; poll thread waits on it.
-    private static readonly ManualResetEventSlim s_pollReady = new(false);
-
-#pragma warning disable CA1416 // Platform compatibility — this class is only used on Linux
-    public static void Start()
+    /// <summary>
+    /// Call this before the first call that creates a WebKit or WPE object: they keep the context of their thread.
+    /// </summary>
+    public static void EnsureStarted()
     {
         Dispatcher.UIThread.VerifyAccess();
 
-        s_refCount++;
-        if (s_refCount > 1)
+        if (s_webKitPump is not null)
             return;
 
-        s_mainContext = WpeInterop.g_main_context_ref_thread_default();
-        s_fdsCapacity = 64;
-        s_fds = (GPollFD*)NativeMemory.Alloc((nuint)(s_fdsCapacity * sizeof(GPollFD)));
-        s_pollBuf = (GPollFD*)NativeMemory.Alloc((nuint)((s_fdsCapacity + 1) * sizeof(GPollFD)));
-        s_shutdownFd = LibC.eventfd(0, 0);
-        s_running = true;
-
-        s_pollThread = new Thread(PollThreadProc)
-        {
-            IsBackground = true,
-            Name = "GLib-Poll"
-        };
-        s_pollThread.Start();
-
-        // Kick off the first iteration cycle.
-        PrepareAndQuery();
+        var context = WpeInterop.g_main_context_new();
+        WpeInterop.g_main_context_push_thread_default(context);
+        s_webKitPump = new Pump(context);
+        s_webKitPump.Start();
     }
 
-    public static void Stop()
+    /// <summary>
+    /// Serves the default context of the process, until another thread or the main loop of Avalonia runs it.
+    /// WebKit registers the app on the accessibility bus. The requests arrive in the default context, and a client
+    /// waits forever without an answer.
+    /// </summary>
+    public static void EnsureDefaultContextServed()
     {
         Dispatcher.UIThread.VerifyAccess();
 
-        s_refCount--;
-        if (s_refCount > 0)
+        if (s_defaultPump is not null)
             return;
 
-        s_running = false;
+        s_defaultPump = new Pump(WpeInterop.g_main_context_default(), maxTimeout: 500);
+        s_defaultPump.Start();
+    }
 
-        // Wake the poll thread if it is blocked in poll() or waiting on s_pollReady.
-        if (s_shutdownFd >= 0)
+    public static void Wakeup() => s_webKitPump?.Wakeup();
+
+    /// <summary>
+    /// Runs one iteration of the context of WebKit.
+    /// </summary>
+    public static void Iterate(bool mayBlock) => s_webKitPump?.Iterate(mayBlock);
+
+    /// <summary>
+    /// Waits for events of a GLib context on a background thread, and dispatches them on the UI thread.
+    /// The context isn't owned during the wait, so that another thread can start to run it.
+    /// </summary>
+    /// <param name="context">The GLib context.</param>
+    /// <param name="maxTimeout">
+    /// The longest wait in milliseconds, or -1. GLib doesn't wake up a context without an owner when another
+    /// thread adds a source to it.
+    /// </param>
+    private sealed unsafe class Pump(IntPtr context, int maxTimeout = -1)
+    {
+        // The UI thread writes these in Prepare, then the poll thread reads them. They never do it at the same time.
+        private GPollFD* _fds;
+        private int _fdsCapacity;
+        private int _fdsCount;
+        private int _timeout;
+
+        private readonly AutoResetEvent _prepared = new(false);
+
+        public void Start()
         {
-            ulong val = 1;
-            LibC.write(s_shutdownFd, &val, sizeof(ulong));
+#pragma warning disable CA1416 // Platform compatibility — this class is only used on Linux
+            new Thread(PollThreadProc) { IsBackground = true, Name = "GLib-Poll" }.Start();
+#pragma warning restore CA1416
+            Prepare();
         }
 
-        s_pollReady.Set();
+        public void Wakeup() => WpeInterop.g_main_context_wakeup(context);
 
-        if (s_pollThread != null)
-        {
-            s_pollThread.Join();
-            s_pollThread = null;
-        }
+        public void Iterate(bool mayBlock) => WpeInterop.g_main_context_iteration(context, mayBlock);
 
-        if (s_shutdownFd >= 0)
+        private void Prepare()
         {
-            LibC.close(s_shutdownFd);
-            s_shutdownFd = -1;
-        }
+            // From now on, the thread that owns the context runs it. Its sources can depend on that thread.
+            if (!WpeInterop.g_main_context_acquire(context))
+                return;
 
-        if (s_mainContext != IntPtr.Zero)
-        {
-            // The pending CheckAndDispatch returns early now, so it doesn't release the context.
-            if (s_contextAcquired)
+            int priority;
+            WpeInterop.g_main_context_prepare(context, &priority);
+
+            int timeout;
+            while ((_fdsCount = WpeInterop.g_main_context_query(context, priority, &timeout, _fds, _fdsCapacity)) > _fdsCapacity)
             {
-                WpeInterop.g_main_context_release(s_mainContext);
-                s_contextAcquired = false;
+                _fdsCapacity = _fdsCount + 16;
+                _fds = (GPollFD*)NativeMemory.Realloc(_fds, (nuint)(_fdsCapacity * sizeof(GPollFD)));
             }
-            WpeInterop.g_main_context_unref(s_mainContext);
-            s_mainContext = IntPtr.Zero;
+
+            _timeout = timeout < 0 || (maxTimeout >= 0 && timeout > maxTimeout) ? maxTimeout : timeout;
+            WpeInterop.g_main_context_release(context);
+            _prepared.Set();
         }
 
-        if (s_fds != null)
+        private void PollThreadProc()
         {
-            NativeMemory.Free(s_fds);
-            s_fds = null;
+            while (true)
+            {
+                _prepared.WaitOne();
+                LibC.poll(_fds, _fdsCount, _timeout);
+                Dispatcher.UIThread.Post(Dispatch, DispatcherPriority.Render);
+            }
         }
 
-        if (s_pollBuf != null)
+        private void Dispatch()
         {
-            NativeMemory.Free(s_pollBuf);
-            s_pollBuf = null;
+            // Avalonia can use the main loop of GLib, which then runs the default context on this thread.
+            if (this == s_defaultPump && WpeInterop.g_main_context_is_owner(context))
+                return;
+
+            Iterate(false);
+            Prepare();
         }
-    }
-#pragma warning restore CA1416
-
-    public static void Wakeup()
-    {
-        if (s_running && s_mainContext != IntPtr.Zero)
-            WpeInterop.g_main_context_wakeup(s_mainContext);
-    }
-
-    /// <summary>
-    /// Runs on the UI thread. Acquires the GLib context, calls prepare + query to
-    /// collect the file descriptors and timeout, then signals the poll thread.
-    /// </summary>
-    private static void PrepareAndQuery()
-    {
-        if (!s_running)
-            return;
-
-        if (!WpeInterop.g_main_context_acquire(s_mainContext))
-        {
-            // Another thread owns the context — retry on next dispatcher cycle.
-            Dispatcher.UIThread.Post(PrepareAndQuery, DispatcherPriority.Background);
-            return;
-        }
-        s_contextAcquired = true;
-
-        int priority;
-        WpeInterop.g_main_context_prepare(s_mainContext, &priority);
-
-        int timeout;
-        int nFds = WpeInterop.g_main_context_query(s_mainContext, priority, &timeout, s_fds, s_fdsCapacity);
-
-        // Grow both buffers if needed, then re-query.
-        if (nFds > s_fdsCapacity)
-        {
-            s_fdsCapacity = nFds + 16;
-            NativeMemory.Free(s_fds);
-            NativeMemory.Free(s_pollBuf);
-            s_fds = (GPollFD*)NativeMemory.Alloc((nuint)(s_fdsCapacity * sizeof(GPollFD)));
-            s_pollBuf = (GPollFD*)NativeMemory.Alloc((nuint)((s_fdsCapacity + 1) * sizeof(GPollFD)));
-            nFds = WpeInterop.g_main_context_query(s_mainContext, priority, &timeout, s_fds, s_fdsCapacity);
-        }
-
-        s_nFds = nFds;
-        s_timeout = timeout;
-        s_maxPriority = priority;
-
-        // Hand off to the poll thread.
-        s_pollReady.Set();
-    }
-
-    /// <summary>
-    /// Background thread that blocks in poll() on GLib's file descriptors.
-    /// When poll returns (event or timeout), posts check + dispatch to the UI thread.
-    /// </summary>
-    private static void PollThreadProc()
-    {
-        while (s_running)
-        {
-#pragma warning disable CA1416 // Platform compatibility — this class is only used on Linux
-            s_pollReady.Wait();
-#pragma warning restore CA1416
-            s_pollReady.Reset();
-
-            if (!s_running)
-                break;
-
-            int nFds = s_nFds;
-            int timeout = s_timeout;
-
-            // Build the poll set in s_pollBuf: GLib FDs + our shutdown eventfd.
-            int totalFds = nFds + 1;
-            Unsafe.CopyBlock(s_pollBuf, s_fds, (uint)(nFds * sizeof(GPollFD)));
-            s_pollBuf[nFds] = new GPollFD { Fd = s_shutdownFd, Events = PollIn, Revents = 0 };
-
-            LibC.poll(s_pollBuf, totalFds, timeout);
-
-            // Copy the revents back into the shared buffer (only GLib FDs).
-            Unsafe.CopyBlock(s_fds, s_pollBuf, (uint)(nFds * sizeof(GPollFD)));
-
-            if (!s_running)
-                break;
-
-            // Post check + dispatch to the UI thread.
-            Dispatcher.UIThread.Post(CheckAndDispatch, DispatcherPriority.Render);
-        }
-    }
-
-    /// <summary>
-    /// Runs on the UI thread. Passes poll results to GLib via check, dispatches
-    /// ready sources, releases the context, and starts the next cycle.
-    /// </summary>
-    private static void CheckAndDispatch()
-    {
-        if (!s_running)
-            return;
-
-        WpeInterop.g_main_context_check(s_mainContext, s_maxPriority, s_fds, s_nFds);
-        WpeInterop.g_main_context_dispatch(s_mainContext);
-        WpeInterop.g_main_context_release(s_mainContext);
-        s_contextAcquired = false;
-
-        // Immediately begin the next iteration.
-        PrepareAndQuery();
     }
 }

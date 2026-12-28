@@ -475,6 +475,7 @@ namespace Avalonia.Xpf.Controls
         /// <remarks>
         /// Set this property before the dialog is initialized. Adapter preference is currently supported
         /// for WebView1 and WebView2 on Windows, and WPE WebKit and WebKitGTK on Linux.
+        /// WPE WebKit and WebKitGTK can't be used in the same process: the first one that is used is the only one available.
         /// </remarks>
         public IReadOnlyList<AvPlatform.WebViewAdapterType>? AdapterPreference { get; set; }
 
@@ -539,51 +540,60 @@ namespace Avalonia.Xpf.Controls
             // Special case for GTK, as we want to use GTK window instead of Avalonia window there.
             if (OperatingSystem.IsLinux() && !Core.WebViewAdapter.UseHeadless)
             {
-                if (adapterPreference is not { Length: > 0 })
+                Core.INativeWebViewDialog? linuxDialog = null;
+                Core.WebViewAdapter.AdapterFactory? unavailableFactory = null;
+                foreach (var type in Core.WebViewAdapter.GetAdapterTypes(
+                             adapterPreference, Core.WebViewAdapter.LinuxDialogDefaultOrder))
                 {
-                    dialogImpl = await GtkNativeWebViewDialog.CreateAsync(
-                        args => EnvironmentRequested?.Invoke(this, args));
-                }
-                else
-                {
-                    Core.INativeWebViewDialog? preferredDialog = null;
-                    var adapterTypes = Core.WebViewAdapter.GetAdapterTypes(
-                        adapterPreference,
-                        Core.WebViewAdapter.LinuxDefaultOrder);
-                    foreach (var type in adapterTypes)
+                    if (type == AvPlatform.WebViewAdapterType.WpeWebKit)
                     {
-                        if (type == AvPlatform.WebViewAdapterType.WpeWebKit)
+                        var factory = await Core.WebViewAdapter.CreateFactory(
+                            args => EnvironmentRequested?.Invoke(this, args),
+                            [type],
+                            NativeWebView.SupportsCompositorHost);
+                        if (factory is not null and not Core.WebViewAdapter.UnavailableAdapterFactory)
                         {
-                            var factory = await Core.WebViewAdapter.CreateFactory(
-                                args => EnvironmentRequested?.Invoke(this, args),
-                                [type]);
-                            if (factory is not null and not Core.WebViewAdapter.UnavailableAdapterFactory)
-                            {
-                                preferredDialog = new WindowNativeWebViewDialog(Task.FromResult<Core.WebViewAdapter.AdapterFactory?>(factory));
-                                break;
-                            }
-                        }
-                        else if (type == AvPlatform.WebViewAdapterType.WebKitGtk)
-                        {
-                            if (!Core.Gtk.GtkWebViewAdapter.GetWebKitGtkInfo().IsInstalled)
-                                continue;
-
-                            preferredDialog = await GtkNativeWebViewDialog.CreateAsync(
-                                args => EnvironmentRequested?.Invoke(this, args));
+                            linuxDialog = new WindowNativeWebViewDialog(Task.FromResult<Core.WebViewAdapter.AdapterFactory?>(factory));
                             break;
                         }
-                    }
 
-                    dialogImpl = preferredDialog ??
-                        new WindowNativeWebViewDialog(Task.FromResult<Core.WebViewAdapter.AdapterFactory?>(null));
+                        unavailableFactory ??= factory;
+                    }
+                    else if (type == AvPlatform.WebViewAdapterType.WebKitGtk)
+                    {
+                        if (!Core.Gtk.GtkWebViewAdapter.GetWebKitGtkInfo().IsInstalled)
+                            continue;
+
+                        if (!Core.Linux.LinuxWebKitSelection.Current.TrySelect(type))
+                        {
+                            unavailableFactory ??= Core.WebViewAdapter.GetLinuxWebKitConflict(type);
+                            continue;
+                        }
+
+                        try
+                        {
+                            linuxDialog = await GtkNativeWebViewDialog.CreateAsync(
+                                args => EnvironmentRequested?.Invoke(this, args));
+                        }
+                        catch
+                        {
+                            Core.Linux.LinuxWebKitSelection.Current.OnFailed(type);
+                            throw;
+                        }
+
+                        break;
+                    }
                 }
+
+                dialogImpl = linuxDialog ?? new WindowNativeWebViewDialog(Task.FromResult(unavailableFactory));
             }
             else
             {
                 // Don't await factoryTask here, we want to get Window accessible as early as possible
                 var factoryTask = Core.WebViewAdapter.CreateFactory(
                     args => EnvironmentRequested?.Invoke(this, args),
-                    adapterPreference);
+                    adapterPreference,
+                    NativeWebView.SupportsCompositorHost);
                 dialogImpl = new WindowNativeWebViewDialog(factoryTask);
             }
 #endif
