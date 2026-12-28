@@ -209,6 +209,87 @@ internal class NativeWebViewCompositorHost(WebViewAdapter.CompositorHostAdapterF
         base.Render(context);
     }
 
+    private double GetRenderScaling() => TopLevel.GetTopLevel(this)?.RenderScaling ?? 1.0;
+
+    protected override void OnPointerPressed(PointerPressedEventArgs e)
+    {
+        if (TryGetAdapter() is IWebViewAdapterWithOffscreenInput input)
+        {
+            e.Handled = input.PointerInput(e.GetCurrentPoint(this), e.ClickCount, GetRenderScaling(), e.KeyModifiers);
+        }
+        base.OnPointerPressed(e);
+    }
+
+    protected override void OnPointerReleased(PointerReleasedEventArgs e)
+    {
+        if (TryGetAdapter() is IWebViewAdapterWithOffscreenInput input)
+        {
+            e.Handled = input.PointerInput(e.GetCurrentPoint(this), 1, GetRenderScaling(), e.KeyModifiers);
+        }
+        base.OnPointerReleased(e);
+    }
+
+    protected override void OnPointerMoved(PointerEventArgs e)
+    {
+        if (TryGetAdapter() is IWebViewAdapterWithOffscreenInput input)
+        {
+            e.Handled = input.PointerInput(e.GetCurrentPoint(this), 1, GetRenderScaling(), e.KeyModifiers);
+        }
+        base.OnPointerMoved(e);
+    }
+
+    protected override void OnPointerExited(PointerEventArgs e)
+    {
+        if (TryGetAdapter() is IWebViewAdapterWithOffscreenInput input)
+        {
+            e.Handled = input.PointerLeaveInput(e.GetCurrentPoint(this), GetRenderScaling(), e.KeyModifiers);
+        }
+        base.OnPointerExited(e);
+    }
+
+    protected override void OnPointerWheelChanged(PointerWheelEventArgs e)
+    {
+        if (TryGetAdapter() is IWebViewAdapterWithOffscreenInput input)
+        {
+            e.Handled = input.PointerWheelInput(e.Delta, e.GetCurrentPoint(this), GetRenderScaling(), e.KeyModifiers);
+        }
+        base.OnPointerWheelChanged(e);
+    }
+
+    protected override void OnKeyDown(KeyEventArgs e)
+    {
+        SendKey(e, press: true);
+        base.OnKeyDown(e);
+    }
+
+    protected override void OnKeyUp(KeyEventArgs e)
+    {
+        SendKey(e, press: false);
+        base.OnKeyUp(e);
+    }
+
+    protected override void OnTextInput(TextInputEventArgs e)
+    {
+        SendText(e);
+        base.OnTextInput(e);
+    }
+
+    internal void SendKey(KeyEventArgs e, bool press)
+    {
+        if (TryGetAdapter() is IWebViewAdapterWithOffscreenInput input)
+        {
+            e.Handled = input.KeyInput(press, e.PhysicalKey, e.KeySymbol, e.KeyModifiers);
+        }
+    }
+
+    internal void SendText(TextInputEventArgs e)
+    {
+        if (e.Text is { Length: > 0 } && TryGetAdapter() is IWebViewAdapterWithOffscreenInput input)
+        {
+            e.Handled = input.TextInput(e.Text);
+        }
+    }
+
     private class VisualHandler : CompositionCustomVisualHandler
     {
         public static readonly object DrawRequested = new();

@@ -146,6 +146,7 @@ namespace Avalonia.Xpf.Controls
         /// <remarks>
         /// Set this property before the control is attached. Adapter preference is currently supported
         /// for WebView1 and WebView2 on Windows, and WPE WebKit and WebKitGTK on Linux.
+        /// WPE WebKit and WebKitGTK can't be used in the same process: the first one that is used is the only one available.
         /// </remarks>
         public IReadOnlyList<AvPlatform.WebViewAdapterType>? AdapterPreference { get; set; }
 
@@ -867,75 +868,25 @@ namespace Avalonia.Xpf.Controls
             base.Render(context);
         }
 
-        protected override void OnPointerPressed(PointerPressedEventArgs e)
-        {
-            if (TryGetAdapter() is IWebViewAdapterWithOffscreenInput input)
-            {
-                e.Handled = input.PointerInput(e.GetCurrentPoint(this), e.ClickCount, GetRenderScaling(), e.KeyModifiers);
-            }
-            base.OnPointerPressed(e);
-        }
-
-        protected override void OnPointerReleased(PointerReleasedEventArgs e)
-        {
-            if (TryGetAdapter() is IWebViewAdapterWithOffscreenInput input)
-            {
-                e.Handled = input.PointerInput(e.GetCurrentPoint(this), 1, GetRenderScaling(), e.KeyModifiers);
-            }
-            base.OnPointerReleased(e);
-        }
-
-        protected override void OnPointerMoved(PointerEventArgs e)
-        {
-            if (TryGetAdapter() is IWebViewAdapterWithOffscreenInput input)
-            {
-                e.Handled = input.PointerInput(e.GetCurrentPoint(this), 1, GetRenderScaling(), e.KeyModifiers);
-            }
-            base.OnPointerMoved(e);
-        }
-
-        protected override void OnPointerExited(PointerEventArgs e)
-        {
-            if (TryGetAdapter() is IWebViewAdapterWithOffscreenInput input)
-            {
-                e.Handled = input.PointerLeaveInput(e.GetCurrentPoint(this), GetRenderScaling(), e.KeyModifiers);
-            }
-            base.OnPointerExited(e);
-        }
-
-        protected override void OnPointerWheelChanged(PointerWheelEventArgs e)
-        {
-            if (TryGetAdapter() is IWebViewAdapterWithOffscreenInput input)
-            {
-                e.Handled = input.PointerWheelInput(e.Delta, e.GetCurrentPoint(this), GetRenderScaling(), e.KeyModifiers);
-            }
-            base.OnPointerWheelChanged(e);
-        }
-
+        // An offscreen host handles its own input. These are the keys for the web view itself, when it has the focus.
         protected override void OnKeyDown(KeyEventArgs e)
         {
-            if (TryGetAdapter() is IWebViewAdapterWithOffscreenInput input)
-            {
-                e.Handled = input.KeyInput(true, e.PhysicalKey, e.KeySymbol, e.KeyModifiers);
-            }
+            if (e.Source == this)
+                (TryGetImpl() as NativeWebViewCompositorHost)?.SendKey(e, press: true);
             base.OnKeyDown(e);
         }
 
         protected override void OnKeyUp(KeyEventArgs e)
         {
-            if (TryGetAdapter() is IWebViewAdapterWithOffscreenInput input)
-            {
-                e.Handled = input.KeyInput(false, e.PhysicalKey, e.KeySymbol, e.KeyModifiers);
-            }
+            if (e.Source == this)
+                (TryGetImpl() as NativeWebViewCompositorHost)?.SendKey(e, press: false);
             base.OnKeyUp(e);
         }
 
         protected override void OnTextInput(TextInputEventArgs e)
         {
-            if (e.Text is { Length: > 0 } && TryGetAdapter() is IWebViewAdapterWithOffscreenInput input)
-            {
-                e.Handled = input.TextInput(e.Text);
-            }
+            if (e.Source == this)
+                (TryGetImpl() as NativeWebViewCompositorHost)?.SendText(e);
             base.OnTextInput(e);
         }
 #endif
