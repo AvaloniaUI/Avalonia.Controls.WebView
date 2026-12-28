@@ -1,4 +1,5 @@
 using System.Collections.Generic;
+using System.Linq;
 using Avalonia.Input;
 
 namespace Avalonia.Controls.Gtk;
@@ -7,6 +8,36 @@ internal static class KeyTransform
 {
     public static ushort ScanCodeFromPhysicalKey(PhysicalKey physicalKey)
         => s_scanCodeFromPhysicalKey.TryGetValue(physicalKey, out var val) ? val : (ushort)0;
+
+    public static PhysicalKey PhysicalKeyFromScanCode(ushort scanCode)
+        => s_physicalKeyFromScanCode.Value.TryGetValue(scanCode, out var val) ? val : PhysicalKey.None;
+
+    /// <summary>
+    /// The key depends on the keyboard layout. A layout without Latin letters uses the position of the key.
+    /// </summary>
+    public static Key ToKey(uint keyval, PhysicalKey physicalKey) => keyval switch
+    {
+        // French keyboards need Shift for digits, but shortcuts don't.
+        _ when physicalKey is >= PhysicalKey.Digit0 and <= PhysicalKey.Digit9 => physicalKey.ToQwertyKey(),
+        >= 'a' and <= 'z' => Key.A + (int)(keyval - 'a'),
+        >= 'A' and <= 'Z' => Key.A + (int)(keyval - 'A'),
+        >= '0' and <= '9' => Key.D0 + (int)(keyval - '0'),
+        '-' or '_' => Key.OemMinus,
+        '=' or '+' => Key.OemPlus,
+        '[' or '{' => Key.OemOpenBrackets,
+        ']' or '}' => Key.OemCloseBrackets,
+        '\\' or '|' => Key.OemPipe,
+        ';' or ':' => Key.OemSemicolon,
+        '\'' or '"' => Key.OemQuotes,
+        ',' or '<' => Key.OemComma,
+        '.' or '>' => Key.OemPeriod,
+        '/' or '?' => Key.OemQuestion,
+        '`' or '~' => Key.OemTilde,
+        _ => physicalKey.ToQwertyKey()
+    };
+
+    private static readonly System.Lazy<Dictionary<ushort, PhysicalKey>> s_physicalKeyFromScanCode = new(() =>
+        s_scanCodeFromPhysicalKey!.GroupBy(x => x.Value).ToDictionary(x => x.Key, x => x.First().Key));
 
     // A reverse of https://github.com/AvaloniaUI/Avalonia/blob/master/src/Avalonia.X11/X11KeyTransform.cs#L10C65-L192C11
     private static readonly Dictionary<PhysicalKey, ushort> s_scanCodeFromPhysicalKey = new(162)

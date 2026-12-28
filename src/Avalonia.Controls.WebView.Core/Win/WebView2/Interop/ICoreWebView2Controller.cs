@@ -42,7 +42,7 @@ internal partial interface ICoreWebView2Controller
     void add_LostFocus([MarshalAs(UnmanagedType.Interface)] ICoreWebView2FocusChangedEventHandler eventHandler, out EventRegistrationToken token);
     void remove_LostFocus(EventRegistrationToken token);
 
-    void add_AcceleratorKeyPressed([MarshalAs(UnmanagedType.Interface)] IntPtr eventHandler, out EventRegistrationToken token);
+    void add_AcceleratorKeyPressed([MarshalAs(UnmanagedType.Interface)] ICoreWebView2AcceleratorKeyPressedEventHandler eventHandler, out EventRegistrationToken token);
     void remove_AcceleratorKeyPressed(EventRegistrationToken token);
 
     IntPtr GetParentWindow();

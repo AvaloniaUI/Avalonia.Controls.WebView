@@ -133,6 +133,7 @@ internal enum GdkModifierType : uint
     GDK_LOCK_MASK = 2, // CAPS LOCK
     GDK_CONTROL_MASK = 4, // CTRL
     GDK_ALT_MASK = 8, // ALT
+    GDK_MOD4_MASK = 64, // WINDOWS, in the events of X11
     GDK_BUTTON1_MASK = 256,
     GDK_BUTTON2_MASK = 512,
     GDK_BUTTON3_MASK = 1024,

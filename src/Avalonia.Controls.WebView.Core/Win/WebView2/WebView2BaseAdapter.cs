@@ -11,6 +11,9 @@ using System.Threading.Tasks;
 using Windows.Win32;
 using Windows.Win32.Foundation;
 using Avalonia.Controls.Win.WebView2.Interop;
+using Windows.Win32.UI.WindowsAndMessaging;
+using Avalonia.Interactivity;
+using Avalonia.Input;
 using Avalonia.Logging;
 using Avalonia.Media;
 using Avalonia.Platform;
@@ -19,7 +22,7 @@ namespace Avalonia.Controls.Win.WebView2;
 
 [SupportedOSPlatform("windows6.1")] // win7
 internal abstract partial class WebView2BaseAdapter(ICoreWebView2Controller controller)
-    : IWebViewAdapterWithCookieManager, IWebViewAdapterWithFocus, IWebViewAdapterWithProcessTermination,
+    : IWebViewAdapterWithCookieManager, IWebViewAdapterWithFocus, IWebViewAdapterWithInputRedirect, IWebViewAdapterWithProcessTermination,
     IWindowsWebView2PlatformHandle, IWebViewWithPrintWithOptions
 {
     // Documented limit of ICoreWebView2::NavigateToString.
@@ -27,6 +30,7 @@ internal abstract partial class WebView2BaseAdapter(ICoreWebView2Controller cont
 
     private EventHandler<WebResourceRequestedEventArgs>? _webResourceRequested;
     private Action? _subscriptions;
+    private bool _hasResignedFocus;
 
     protected bool Disposed { get; private set; } = false;
     public abstract IntPtr Handle { get; }
@@ -91,6 +95,7 @@ internal abstract partial class WebView2BaseAdapter(ICoreWebView2Controller cont
     }
 
     public event EventHandler? GotFocus;
+    public event Action<RoutedEventArgs>? Input;
     public event EventHandler<IWebViewAdapterWithFocus.LostFocusDirection>? LostFocus;
     public event EventHandler<WebViewProcessTerminatedEventArgs>? ProcessTerminated;
 
@@ -275,11 +280,62 @@ internal abstract partial class WebView2BaseAdapter(ICoreWebView2Controller cont
 
     public void Focus()
     {
+        _hasResignedFocus = false;
         SafeCallController(() =>
             controller.MoveFocus(COREWEBVIEW2_MOVE_FOCUS_REASON.COREWEBVIEW2_MOVE_FOCUS_REASON_PROGRAMMATIC));
     }
 
-    public void ResignFocus() { }
+    public void ResignFocus() => _hasResignedFocus = true;
+
+    // The host moves only its own focus, so the page would still get the keys.
+    private void ReturnFocusToHost() => SafeCallController(() =>
+    {
+        var parent = new HWND(controller.GetParentWindow());
+        var focus = PInvoke.GetFocus();
+        if (!focus.IsNull && PInvoke.IsChild(parent, focus))
+            PInvoke.SetFocus(PInvoke.GetAncestor(parent, GET_ANCESTOR_FLAGS.GA_ROOT));
+    });
+
+    internal bool OnAcceleratorKeyPressed(ICoreWebView2AcceleratorKeyPressedEventArgs e)
+    {
+        var key = VirtualKeyTransform.ToKey(e.GetVirtualKey());
+        var modifiers = VirtualKeyTransform.GetModifiers();
+        if (!PageShortcuts.IsShortcut(key, modifiers))
+            return false;
+
+        var press = e.GetKeyEventKind() is COREWEBVIEW2_KEY_EVENT_KIND.COREWEBVIEW2_KEY_EVENT_KIND_KEY_DOWN
+            or COREWEBVIEW2_KEY_EVENT_KIND.COREWEBVIEW2_KEY_EVENT_KIND_SYSTEM_KEY_DOWN;
+        // X11 uses the same scan codes with an offset, except for the extended keys and the keys after F12.
+        var status = e.GetPhysicalKeyStatus();
+        var physicalKey = status is { IsExtendedKey: 0, ScanCode: <= 0x58 }
+            ? Gtk.KeyTransform.PhysicalKeyFromScanCode((ushort)(status.ScanCode + 8))
+            : PhysicalKey.None;
+
+        // The host also resigns when the page gets the focus, so this counts only while the app handles the shortcut.
+        // Another shortcut can arrive during that, if the app processes messages.
+        var hadResignedFocus = _hasResignedFocus;
+        _hasResignedFocus = false;
+        // The browser process waits until it knows whether the key is handled. This releases it if the app processes
+        // messages while the handler runs, for example in a modal window.
+        var isRunning = true;
+        WebViewDispatcher.InvokeAsync(() =>
+        {
+            if (isRunning && !Disposed)
+                SafeCallController(() => e.SetHandled(true));
+        });
+        try
+        {
+            var handled = PageShortcuts.Raise(Input, press, key, physicalKey, modifiers);
+            if (_hasResignedFocus)
+                ReturnFocusToHost();
+            return handled;
+        }
+        finally
+        {
+            isRunning = false;
+            _hasResignedFocus = hadResignedFocus;
+        }
+    }
 
     private void SafeCallController(Action action)
     {
@@ -318,7 +374,11 @@ internal abstract partial class WebView2BaseAdapter(ICoreWebView2Controller cont
     internal EventHandler<WebMessageReceivedEventArgs>? GetWebMessageReceived() => WebMessageReceived;
     internal EventHandler<WebResourceRequestedEventArgs>? GetWebResourceRequested() => _webResourceRequested;
     internal EventHandler<WebViewNewWindowRequestedEventArgs>? GetNewWindowRequested() => NewWindowRequested;
-    internal EventHandler? GetGotFocus() => GotFocus;
+    internal EventHandler? GetGotFocus()
+    {
+        _hasResignedFocus = false;
+        return GotFocus;
+    }
     internal EventHandler<IWebViewAdapterWithFocus.LostFocusDirection>? GetLostFocus() => LostFocus;
     internal EventHandler<WebViewProcessTerminatedEventArgs>? GetProcessTerminated() => ProcessTerminated;
 
@@ -377,6 +437,7 @@ internal abstract partial class WebView2BaseAdapter(ICoreWebView2Controller cont
         webView.add_ProcessFailed(callbacks, out var processFailedToken);
         controller.add_MoveFocusRequested(callbacks, out var moveFocusRequestedToken);
         controller.add_GotFocus(callbacks, out var gotFocusToken);
+        controller.add_AcceleratorKeyPressed(callbacks, out var acceleratorKeyPressedToken);
         RegisterCallbacks(callbacks);
 
         return () =>
@@ -389,6 +450,7 @@ internal abstract partial class WebView2BaseAdapter(ICoreWebView2Controller cont
             webView.remove_ProcessFailed(processFailedToken);
             controller.remove_MoveFocusRequested(moveFocusRequestedToken);
             controller.remove_GotFocus(gotFocusToken);
+            controller.remove_AcceleratorKeyPressed(acceleratorKeyPressedToken);
             UnregisterCallbacks();
         };
     }

@@ -8,9 +8,9 @@ using Avalonia.Media;
 using Avalonia.Media.Imaging;
 using Avalonia.Platform;
 using Avalonia.Rendering.Composition;
+using Avalonia.Threading;
 #if WPF
 using Avalonia.Controls;
-using Avalonia.Threading;
 #endif
 
 #if AVALONIA
@@ -27,6 +27,7 @@ internal class NativeWebViewCompositorHost(WebViewAdapter.CompositorHostAdapterF
     private CompositionCustomVisual? _customVisual;
     private BitmapFrameChain? _frameChain;
     private PixelSize _adapterSize;
+    private bool _hasPendingShortcut;
 
     static NativeWebViewCompositorHost()
     {
@@ -280,14 +281,48 @@ internal class NativeWebViewCompositorHost(WebViewAdapter.CompositorHostAdapterF
 
     internal void SendKey(KeyEventArgs e, bool press)
     {
-        if (TryGetAdapter() is IWebViewAdapterWithOffscreenInput input)
+        if (TryGetAdapter() is not IWebViewAdapterWithOffscreenInput input)
+            return;
+
+        _hasPendingShortcut = false;
+        var isShortcut = PageShortcuts.IsShortcut(e.Key, e.KeyModifiers);
+        if (isShortcut && ShortcutPreview?.Invoke(e, press) == true)
+        {
+            e.Handled = true;
+            return;
+        }
+
+        // Avalonia has already run the key bindings.
+        if (!isShortcut || PageShortcuts.IsNavigation(e.Key))
         {
             e.Handled = input.KeyInput(press, e.PhysicalKey, e.KeySymbol, e.KeyModifiers);
+            return;
         }
+
+        _hasPendingShortcut = press;
+        // The page gets the key after all handlers of the app, and before the next key.
+        Dispatcher.UIThread.Post(() =>
+        {
+            _hasPendingShortcut = false;
+            if (!e.Handled && TryGetAdapter() == input)
+                input.KeyInput(press, e.PhysicalKey, e.KeySymbol, e.KeyModifiers);
+        }, DispatcherPriority.Send);
     }
+
+    /// <summary>
+    /// Shows a shortcut to a host that doesn't get the key events of Avalonia. Returns whether the host handled it.
+    /// </summary>
+    internal Func<KeyEventArgs, bool, bool>? ShortcutPreview { get; set; }
 
     internal void SendText(TextInputEventArgs e)
     {
+        // X11 also has text for a shortcut that nobody handled. The page decides itself what the key does.
+        if (_hasPendingShortcut)
+        {
+            e.Handled = true;
+            return;
+        }
+
         if (e.Text is { Length: > 0 } && TryGetAdapter() is IWebViewAdapterWithOffscreenInput input)
         {
             e.Handled = input.TextInput(e.Text);
