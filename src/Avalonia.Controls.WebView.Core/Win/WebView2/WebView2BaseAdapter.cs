@@ -315,8 +315,8 @@ internal abstract partial class WebView2BaseAdapter(ICoreWebView2Controller cont
         // Another shortcut can arrive during that, if the app processes messages.
         var hadResignedFocus = _hasResignedFocus;
         _hasResignedFocus = false;
-        // The browser waits until it knows whether the key is handled. If the app opens a modal window, which processes
-        // messages while the handler runs, web views in it couldn't load.
+        // The browser process waits until it knows whether the key is handled. This releases it if the app processes
+        // messages while the handler runs, for example in a modal window.
         var isRunning = true;
         WebViewDispatcher.InvokeAsync(() =>
         {
