@@ -541,7 +541,10 @@ internal sealed unsafe class WpeWebViewAdapter
         if (press)
             _lastKeySymbol = symbol;
 
+        // No text came for this key, so the page didn't get its press either.
+        var isUnsentRelease = !press && _keyWithoutSymbol?.Key == physical;
         _keyWithoutSymbol = null;
+        if (isUnsentRelease) return false;
 
         var xkbKeycode = PhysicalKeyToXkb(physical);
         if (xkbKeycode == 0) return false;
@@ -555,6 +558,9 @@ internal sealed unsafe class WpeWebViewAdapter
             var codepoint = (uint)char.ConvertToUtf32(symbol, 0);
             keysym = _backend.UnicodeToKeysym(codepoint);
         }
+
+        if (keysym == 0)
+            keysym = NumPadToNavigationKeysym(physical);
 
         if (keysym == 0)
         {
@@ -970,6 +976,25 @@ internal sealed unsafe class WpeWebViewAdapter
         PhysicalKey.ScrollLock => 0xff14,
         PhysicalKey.NumLock => 0xff7f,
         PhysicalKey.ContextMenu => 0xff67,
+        _ => 0
+    };
+
+    /// <summary>
+    /// Maps the keys of the number pad to XKB keysyms for when they have no symbol, because NumLock is off.
+    /// </summary>
+    private static uint NumPadToNavigationKeysym(PhysicalKey key) => key switch
+    {
+        PhysicalKey.NumPad0 => PhysicalKeyToKeysym(PhysicalKey.Insert),
+        PhysicalKey.NumPad1 => PhysicalKeyToKeysym(PhysicalKey.End),
+        PhysicalKey.NumPad2 => PhysicalKeyToKeysym(PhysicalKey.ArrowDown),
+        PhysicalKey.NumPad3 => PhysicalKeyToKeysym(PhysicalKey.PageDown),
+        PhysicalKey.NumPad4 => PhysicalKeyToKeysym(PhysicalKey.ArrowLeft),
+        PhysicalKey.NumPad5 => 0xff9d, // KP_Begin
+        PhysicalKey.NumPad6 => PhysicalKeyToKeysym(PhysicalKey.ArrowRight),
+        PhysicalKey.NumPad7 => PhysicalKeyToKeysym(PhysicalKey.Home),
+        PhysicalKey.NumPad8 => PhysicalKeyToKeysym(PhysicalKey.ArrowUp),
+        PhysicalKey.NumPad9 => PhysicalKeyToKeysym(PhysicalKey.PageUp),
+        PhysicalKey.NumPadDecimal => PhysicalKeyToKeysym(PhysicalKey.Delete),
         _ => 0
     };
 
