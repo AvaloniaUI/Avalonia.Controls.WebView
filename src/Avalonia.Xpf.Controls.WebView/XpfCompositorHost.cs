@@ -3,6 +3,8 @@ using System.Diagnostics.CodeAnalysis;
 using System.Threading.Tasks;
 using System.Windows;
 using System.Windows.Controls;
+using System.Windows.Input;
+using System.Windows.Threading;
 using IWebViewAdapter = Avalonia.Controls.IWebViewAdapter;
 
 namespace Avalonia.Xpf.Controls;
@@ -16,6 +18,7 @@ internal sealed class XpfCompositorHost : Decorator, INativeWebViewControlImpl
     private const string AvaloniaHostTypeName = "Atlantis.AvaloniaHost, PresentationCore";
 
     private readonly NativeWebViewCompositorHost _control;
+    private Avalonia.Controls.TopLevel? _focusedTopLevel;
 
     [DynamicDependency(DynamicallyAccessedMemberTypes.PublicParameterlessConstructor | DynamicallyAccessedMemberTypes.PublicProperties,
         "Atlantis.AvaloniaHost", "PresentationCore")]
@@ -26,7 +29,14 @@ internal sealed class XpfCompositorHost : Decorator, INativeWebViewControlImpl
         var host = (UIElement)Activator.CreateInstance(hostType)!;
         hostType.GetProperty("Content")!.SetValue(host, control);
         Child = host;
-        control.GotFocus += (_, _) => WebViewGotFocus?.Invoke(this, EventArgs.Empty);
+        control.GotFocus += OnControlGotFocus;
+        control.LostFocus += OnControlLostFocus;
+
+        // Avalonia doesn't see these properties of XPF, and would send input to a hidden page.
+        control.IsVisible = IsVisible;
+        IsVisibleChanged += OnIsVisibleChanged;
+        IsEnabledChanged += (_, _) => _control.IsEnabled = IsEnabled;
+        IsHitTestVisibleChanged += (_, _) => _control.IsHitTestVisible = IsHitTestVisible;
     }
 
     /// <summary>
@@ -57,4 +67,34 @@ internal sealed class XpfCompositorHost : Decorator, INativeWebViewControlImpl
     public IDisposable BeginReparenting(bool yieldOnLayoutBeforeExiting) => _control.BeginReparenting(yieldOnLayoutBeforeExiting);
 
     public IAsyncDisposable BeginReparentingAsync() => _control.BeginReparentingAsync();
+
+    private void OnControlGotFocus(object? sender, EventArgs e)
+    {
+        _focusedTopLevel = Avalonia.Controls.TopLevel.GetTopLevel(_control);
+        WebViewGotFocus?.Invoke(this, EventArgs.Empty);
+    }
+
+    // XPF has no focused element while the page has the focus. When the page is removed, nothing would get keys anymore.
+    private void OnControlLostFocus(object? sender, EventArgs e)
+    {
+        var topLevel = _focusedTopLevel;
+        _focusedTopLevel = null;
+
+        _ = Dispatcher.InvokeAsync(() =>
+        {
+            if (Avalonia.Controls.TopLevel.GetTopLevel(_control) is null
+                && topLevel?.FocusManager?.GetFocusedElement() is null
+                && Keyboard.FocusedElement is null)
+            {
+                Keyboard.Focus(null);
+            }
+        }, DispatcherPriority.Input);
+    }
+
+    private void OnIsVisibleChanged(object sender, DependencyPropertyChangedEventArgs e)
+    {
+        if (!IsVisible && _control.IsKeyboardFocusWithin)
+            Keyboard.Focus(null);
+        _control.IsVisible = IsVisible;
+    }
 }

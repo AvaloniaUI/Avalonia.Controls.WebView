@@ -94,6 +94,9 @@ namespace Avalonia.Xpf.Controls
         private bool _factoryStarted;
         private bool _isAttached;
         private bool _hostPublished;
+#if WPF
+        private bool _ignoreKeyboardFocus;
+#endif
 
         static NativeWebView()
         {
@@ -546,9 +549,8 @@ namespace Avalonia.Xpf.Controls
             controlHostImpl.AdapterCreated += ControlHostImplOnAdapterCreated;
             controlHostImpl.AdapterDestroyed += ControlHostImplOnAdapterDeinitialized;
 #if WPF
-            // The page has the keyboard focus. Only the logical focus of XPF has to follow.
             if (controlHostImpl is XpfCompositorHost xpfHost)
-                xpfHost.WebViewGotFocus += (_, _) => FocusManager.SetFocusedElement(FocusManager.GetFocusScope(this), this);
+                xpfHost.WebViewGotFocus += (_, _) => SetLogicalFocus();
 #endif
 
             _controlHostImplTcs.TrySetResult(controlHostImpl);
@@ -571,6 +573,10 @@ namespace Avalonia.Xpf.Controls
             AddVisualChild(visual);
             AddLogicalChild(visual);
             OnVisualChildrenChanged(visual, null);
+
+            // The web view could have got the focus before the host existed.
+            if (IsKeyboardFocused)
+                FocusCompositorHost();
 #endif
 
             ObserveAdapterFailure(controlHostImpl);
@@ -848,7 +854,35 @@ namespace Avalonia.Xpf.Controls
         protected override void OnGotKeyboardFocus(KeyboardFocusChangedEventArgs e)
         {
             base.OnGotKeyboardFocus(e);
-            if (e.NewFocus != this || TryGetImpl() is not XpfCompositorHost host)
+            if (e.NewFocus == this)
+                FocusCompositorHost();
+        }
+
+        // The page has the keyboard focus. Only the logical focus of XPF has to follow.
+        private void SetLogicalFocus()
+        {
+            _ignoreKeyboardFocus = true;
+            try
+            {
+                FocusManager.SetFocusedElement(FocusManager.GetFocusScope(this), this);
+            }
+            finally
+            {
+                _ignoreKeyboardFocus = false;
+            }
+        }
+
+        // FocusManager also requests the keyboard focus, which would take it from the page.
+        protected override void OnPreviewGotKeyboardFocus(KeyboardFocusChangedEventArgs e)
+        {
+            base.OnPreviewGotKeyboardFocus(e);
+            if (_ignoreKeyboardFocus && e.NewFocus == this)
+                e.Handled = true;
+        }
+
+        private void FocusCompositorHost()
+        {
+            if (TryGetImpl() is not XpfCompositorHost host)
                 return;
 
             // After the current input event: otherwise, the Tab key that moved the focus here also moves it away from the page.
