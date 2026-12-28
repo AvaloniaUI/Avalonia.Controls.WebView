@@ -111,7 +111,7 @@ public class ProcessTerminatedTests : HeadlessTestsBase
         void ICoreWebView2Controller.remove_GotFocus(EventRegistrationToken token) => throw new NotImplementedException();
         void ICoreWebView2Controller.add_LostFocus(ICoreWebView2FocusChangedEventHandler eventHandler, out EventRegistrationToken token) => throw new NotImplementedException();
         void ICoreWebView2Controller.remove_LostFocus(EventRegistrationToken token) => throw new NotImplementedException();
-        void ICoreWebView2Controller.add_AcceleratorKeyPressed(IntPtr eventHandler, out EventRegistrationToken token) => throw new NotImplementedException();
+        void ICoreWebView2Controller.add_AcceleratorKeyPressed(ICoreWebView2AcceleratorKeyPressedEventHandler eventHandler, out EventRegistrationToken token) => throw new NotImplementedException();
         void ICoreWebView2Controller.remove_AcceleratorKeyPressed(EventRegistrationToken token) => throw new NotImplementedException();
         IntPtr ICoreWebView2Controller.GetParentWindow() => throw new NotImplementedException();
         void ICoreWebView2Controller.SetParentWindow(IntPtr value) => throw new NotImplementedException();
