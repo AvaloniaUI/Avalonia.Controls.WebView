@@ -108,6 +108,9 @@ namespace Avalonia.Xpf.Controls
 
         public NativeWebView()
         {
+#if WPF
+            PresentationSource.AddSourceChangedHandler(this, OnSourceChanged);
+#endif
             _navigationCompleted += (_, e) =>
             {
                 var source = e.Request ?? Core.WebViewHelper.EmptyPage;
@@ -498,10 +501,10 @@ namespace Avalonia.Xpf.Controls
             base.OnDetachedFromVisualTree(e);
         }
 #elif WPF
-        protected override void OnVisualParentChanged(DependencyObject oldParent)
+        // A parent isn't enough: XAML can add the control to one before the app sets its properties and events.
+        private void OnSourceChanged(object sender, SourceChangedEventArgs e)
         {
-            base.OnVisualParentChanged(oldParent);
-            _isAttached = VisualTreeHelper.GetParent(this) is not null;
+            _isAttached = e.NewSource is not null;
             if (_isAttached)
                 OnAttached();
         }
