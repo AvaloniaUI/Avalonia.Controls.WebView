@@ -227,14 +227,16 @@ internal abstract class GtkWebViewAdapter : IWebViewAdapterWithFocus, IGtkWebVie
 
     public void Focus() => RunOnWebView(handle => RunHostFocusChange(() => FocusWebView(handle)));
 
-    public void ResignFocus() => RunOnWebView(_ => RunHostFocusChange(() => SendToplevelFocusChange(false)));
+    public void ResignFocus() => RunOnWebView(_ => RunHostFocusChange(UnfocusWebView));
 
     /// <summary>
-    /// Focuses the web view because of input inside it, and reports the change to the host.
+    /// Whether to report the focus changes of GTK to the host.
     /// </summary>
-    protected void FocusFromWebView() => RunOnWebView(FocusWebView);
+    protected virtual bool ReportsGtkFocus => true;
 
-    private void FocusWebView(IntPtr handle)
+    protected virtual void UnfocusWebView() => SendToplevelFocusChange(false);
+
+    protected virtual void FocusWebView(IntPtr handle)
     {
         gtk_widget_grab_focus(handle);
         gtk_widget_has_focus(handle);
@@ -626,6 +628,7 @@ internal abstract class GtkWebViewAdapter : IWebViewAdapterWithFocus, IGtkWebVie
     {
         if (!GtkSignal.TryGetState<GtkWebViewAdapter>(data, out var adapter)
             || adapter._hostFocusChange
+            || !adapter.ReportsGtkFocus
             || adapter.LostFocus is not { } handler)
         {
             return False;
@@ -643,16 +646,19 @@ internal abstract class GtkWebViewAdapter : IWebViewAdapterWithFocus, IGtkWebVie
     {
         if (!GtkSignal.TryGetState<GtkWebViewAdapter>(data, out var adapter)
             || adapter._hostFocusChange
-            || adapter.GotFocus is not { } handler)
+            || !adapter.ReportsGtkFocus)
         {
             return False;
         }
 
-        WebViewDispatcher.InvokeAsync(() =>
-        {
-            handler.Invoke(adapter, EventArgs.Empty);
-        });
+        adapter.ReportGotFocus();
         return False;
+    }
+
+    protected void ReportGotFocus()
+    {
+        if (GotFocus is { } handler)
+            WebViewDispatcher.InvokeAsync(() => handler.Invoke(this, EventArgs.Empty));
     }
 
     [UnmanagedCallersOnly(CallConvs = [typeof(CallConvCdecl)])]

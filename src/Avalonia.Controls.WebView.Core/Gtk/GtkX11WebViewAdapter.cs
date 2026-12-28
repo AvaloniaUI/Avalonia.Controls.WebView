@@ -21,6 +21,7 @@ internal sealed class GtkX11WebViewAdapter : GtkWebViewAdapter, IPlatformHandle
     private GtkSignal? _buttonPressSignal;
 
     private readonly IntPtr _x11Window;
+    private readonly X11KeyboardFocus _keyboardFocus;
     private IntPtr _windowHandle;
     private IntPtr _currentParent;
     private PixelSize _sizeRequest;
@@ -34,26 +35,45 @@ internal sealed class GtkX11WebViewAdapter : GtkWebViewAdapter, IPlatformHandle
 
         var gdkWindow = gtk_widget_get_window(_windowHandle);
         _x11Window = gdk_x11_window_get_xid(gdkWindow);
+        _keyboardFocus = new X11KeyboardFocus(_x11Window);
 
         // Reparenting this window into the Avalonia window takes it away from the window manager,
         // so the _NET_WM_FRAME_DRAWN replies GDK throttles drawing on never arrive.
         // Without this GTK paints one frame and then waits forever.
         gdk_x11_window_set_frame_sync_enabled(gdkWindow, false);
 
-        // Reparenting also means no window manager and no XEmbed handshake, so nothing ever hands this toplevel the
-        // X input focus: clicking the page raises no GTK focus-in, the page stays inactive. Take
-        // the click as the focus gesture the window manager would otherwise have turned into one.
+        // Reparenting also means no window manager and no XEmbed handshake, so a click on the page doesn't focus it.
         _buttonPressSignal = new GtkSignal(WebViewHandle, "button-press-event", s_buttonPressCallback, this);
     }
 
     protected override IntPtr ToplevelHandle => _windowHandle;
-    
+
+    // X11 also sends focus events after the requests of the host, and when its window is activated. They can arrive when
+    // the host has moved the focus elsewhere, and reporting them would steal it back. Only a click focuses the page
+    // without the host.
+    protected override bool ReportsGtkFocus => false;
+
+    protected override void FocusWebView(IntPtr handle)
+    {
+        _keyboardFocus.Request();
+        base.FocusWebView(handle);
+    }
+
+    protected override void UnfocusWebView()
+    {
+        _keyboardFocus.Release();
+        base.UnfocusWebView();
+    }
+
     [UnmanagedCallersOnly(CallConvs = [typeof(CallConvCdecl)])]
     private static unsafe int ButtonPressCallback(IntPtr widget, GdkEvent* gdkEvent, IntPtr data)
     {
         if (GtkSignal.TryGetState<GtkX11WebViewAdapter>(data, out var adapter))
         {
-            adapter.FocusFromWebView();
+            var hostFocusesPage = adapter._keyboardFocus.IsRequested;
+            adapter.FocusWebView(widget);
+            if (!hostFocusesPage)
+                adapter.ReportGotFocus();
         }
 
         // Never handled here: WebKit still gets the click.
@@ -134,6 +154,7 @@ internal sealed class GtkX11WebViewAdapter : GtkWebViewAdapter, IPlatformHandle
     protected override void DisposeSafe(bool disposing)
     {
         Interlocked.Exchange(ref _buttonPressSignal, null)?.Dispose();
+        _keyboardFocus?.Dispose(); // Null if the constructor failed
 
         var window = Interlocked.Exchange(ref _windowHandle, IntPtr.Zero);
         if (window != IntPtr.Zero)
