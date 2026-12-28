@@ -79,6 +79,7 @@ internal class MaciosWebViewAdapter : IWebViewAdapterWithFocus, IWebViewAdapterW
 
         _navDelegate = new WKNavigationDelegate();
         _navDelegate.DidFinishNavigation += OnDelegateOnDidFinishNavigation;
+        _navDelegate.DidFailNavigation += OnDelegateOnDidFailNavigation;
         _navDelegate.DecidePolicyNavigation += OnDelegateOnDecidePolicyNavigation;
         _navDelegate.WebContentProcessDidTerminate += OnDelegateOnWebContentProcessDidTerminate;
 
@@ -231,6 +232,7 @@ internal class MaciosWebViewAdapter : IWebViewAdapterWithFocus, IWebViewAdapterW
 
         _scriptHandler.DidReceiveScriptMessage -= OnScriptHandlerOnDidReceiveScriptMessage;
         _navDelegate.DidFinishNavigation -= OnDelegateOnDidFinishNavigation;
+        _navDelegate.DidFailNavigation -= OnDelegateOnDidFailNavigation;
         _navDelegate.DecidePolicyNavigation -= OnDelegateOnDecidePolicyNavigation;
         _navDelegate.WebContentProcessDidTerminate -= OnDelegateOnWebContentProcessDidTerminate;
         _webView.PerformKeyEquivalent -= WebViewOnPerformKeyEquivalent;
@@ -331,6 +333,11 @@ internal class MaciosWebViewAdapter : IWebViewAdapterWithFocus, IWebViewAdapterW
         NavigationCompleted?.Invoke(this, new WebViewNavigationCompletedEventArgs { Request = Uri.TryCreate(url!.AbsoluteString, UriKind.Absolute, out var uri) ? uri : null, IsSuccess = true });
     }
 
+    private void OnDelegateOnDidFailNavigation(object? sender, string? failingUrl)
+    {
+        NavigationCompleted?.Invoke(this, new WebViewNavigationCompletedEventArgs { Request = Uri.TryCreate(failingUrl, UriKind.Absolute, out var uri) ? uri : null, IsSuccess = false });
+    }
+
     private void OnDelegateOnWebContentProcessDidTerminate(object? sender, EventArgs args)
     {
         // WKWebView doesn't report a termination reason.
@@ -352,53 +359,8 @@ internal class MaciosWebViewAdapter : IWebViewAdapterWithFocus, IWebViewAdapterW
         if (!OperatingSystem.IsMacOS() || !_webView.IsFirstResponder)
             return;
 
-        var chars = e.Event.CharactersIgnoringModifiers;
         var code = e.Event.KeyCode;
         var modifier = e.Event.ModifierFlags;
-
-        if (e.Event.Type == 10 /* NSEventType.KeyDown */)
-        {
-            bool isCommandFlag = (modifier & NSEvent.NSEventModifierMask.CommandKeyMask) != 0;
-            bool isShiftFlag = (modifier & NSEvent.NSEventModifierMask.ShiftKeyMask) != 0;
-
-            if (isCommandFlag)
-            {
-                if (chars == "c")
-                {
-                    _webView.Copy();
-                    e.Handled = true;
-                }
-                else if (chars == "v")
-                {
-                    _webView.Paste();
-                    e.Handled = true;
-                }
-                else if (chars == "x")
-                {
-                    _webView.Cut();
-                    e.Handled = true;
-                }
-                else if (chars == "a")
-                {
-                    _webView.SelectAll();
-                    e.Handled = true;
-                }
-                // why charactersIgnoringModifiers didn't ignore modifiers?
-                else if ((chars == "z" || chars == "Z") && isShiftFlag)
-                {
-                    e.Handled = _webView.Redo();
-                }
-                else if (chars == "z")
-                {
-                    e.Handled = _webView.Undo();
-                }
-            }
-
-            if (e.Handled)
-            {
-                return;
-            }
-        }
 
         KeyModifiers modifiers = 0;
         if ((modifier & NSEvent.NSEventModifierMask.ControlKeyMask) != 0)
@@ -445,7 +407,41 @@ internal class MaciosWebViewAdapter : IWebViewAdapterWithFocus, IWebViewAdapterW
             if (handled)
             {
                 e.Handled = true;
+                return;
             }
+        }
+
+        // The app gets the shortcut first, and can move the focus or remove the web view without handling it.
+        if (e.Event.Type == 10 /* NSEventType.KeyDown */ && _webView.IsFirstResponder)
+            e.Handled = RunEditCommand(e.Event.CharactersIgnoringModifiers, modifiers);
+    }
+
+    private bool RunEditCommand(string? chars, KeyModifiers modifiers)
+    {
+        if (!modifiers.HasFlag(KeyModifiers.Meta))
+            return false;
+
+        switch (chars)
+        {
+            case "c":
+                _webView.Copy();
+                return true;
+            case "v":
+                _webView.Paste();
+                return true;
+            case "x":
+                _webView.Cut();
+                return true;
+            case "a":
+                _webView.SelectAll();
+                return true;
+            // why charactersIgnoringModifiers didn't ignore modifiers?
+            case "z" or "Z" when modifiers.HasFlag(KeyModifiers.Shift):
+                return _webView.Redo();
+            case "z":
+                return _webView.Undo();
+            default:
+                return false;
         }
     }
 

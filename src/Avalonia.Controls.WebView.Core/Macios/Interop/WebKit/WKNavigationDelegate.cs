@@ -12,6 +12,8 @@ internal unsafe class WKNavigationDelegate : NSManagedObjectBase
     private static readonly delegate* unmanaged[Cdecl]<IntPtr, IntPtr, IntPtr, IntPtr, void>
         s_willPresentNotification = &OnDidFinishNavigation;
     private static readonly delegate* unmanaged[Cdecl]<IntPtr, IntPtr, IntPtr, IntPtr, IntPtr, void>
+        s_didFailNavigation = &OnDidFailNavigation;
+    private static readonly delegate* unmanaged[Cdecl]<IntPtr, IntPtr, IntPtr, IntPtr, IntPtr, void>
         s_decidePolicyForNavigationAction = &OnDecidePolicyForNavigationAction;
     private static readonly delegate* unmanaged[Cdecl]<IntPtr, IntPtr, IntPtr, void>
         s_webContentProcessDidTerminate = &OnWebContentProcessDidTerminate;
@@ -21,16 +23,23 @@ internal unsafe class WKNavigationDelegate : NSManagedObjectBase
         var delegateClass = AllocateClassPair("ManagedWKNavigationDelegate");
 
         var willPresentNotificationSel = Libobjc.sel_getUid("webView:didFinishNavigation:");
+        var didFailNavigationSel = Libobjc.sel_getUid("webView:didFailNavigation:withError:");
+        var didFailProvisionalNavigationSel = Libobjc.sel_getUid("webView:didFailProvisionalNavigation:withError:");
         var didReceiveNotificationResponse = Libobjc.sel_getUid("webView:decidePolicyForNavigationAction:decisionHandler:");
         var webContentProcessDidTerminateSel = Libobjc.sel_getUid("webViewWebContentProcessDidTerminate:");
 
         // All WKNavigationDelegate methods are optional.
         AddProtocol(delegateClass, "WKNavigationDelegate",
             new ProtocolMethod(willPresentNotificationSel, "v@:@@", false),
+            new ProtocolMethod(didFailNavigationSel, "v@:@@@", false),
+            new ProtocolMethod(didFailProvisionalNavigationSel, "v@:@@@", false),
             new ProtocolMethod(didReceiveNotificationResponse, "v@:@@@?", false),
             new ProtocolMethod(webContentProcessDidTerminateSel, "v@:@", false));
 
         AddMethod(delegateClass, willPresentNotificationSel, new IntPtr(s_willPresentNotification), "v@:@@");
+
+        AddMethod(delegateClass, didFailNavigationSel, new IntPtr(s_didFailNavigation), "v@:@@@");
+        AddMethod(delegateClass, didFailProvisionalNavigationSel, new IntPtr(s_didFailNavigation), "v@:@@@");
 
         AddMethod(delegateClass, didReceiveNotificationResponse, new IntPtr(s_decidePolicyForNavigationAction), "v@:@@@");
 
@@ -48,6 +57,8 @@ internal unsafe class WKNavigationDelegate : NSManagedObjectBase
     }
 
     public event EventHandler? DidFinishNavigation;
+    /// <summary>Has the address that failed, if WebKit reports it.</summary>
+    public event EventHandler<string?>? DidFailNavigation;
     public event EventHandler<DecidePolicyNavigationEventArgs>? DecidePolicyNavigation;
     public event EventHandler? WebContentProcessDidTerminate;
 
@@ -56,6 +67,13 @@ internal unsafe class WKNavigationDelegate : NSManagedObjectBase
     {
         var managed = ReadManagedSelf<WKNavigationDelegate>(self);
         managed?.DidFinishNavigation?.Invoke(managed, EventArgs.Empty);
+    }
+
+    [UnmanagedCallersOnly(CallConvs = [typeof(CallConvCdecl)])]
+    private static void OnDidFailNavigation(IntPtr self, IntPtr sel, IntPtr webView, IntPtr navigation, IntPtr error)
+    {
+        var managed = ReadManagedSelf<WKNavigationDelegate>(self);
+        managed?.DidFailNavigation?.Invoke(managed, NSError.GetFailingUrl(error));
     }
 
     [UnmanagedCallersOnly(CallConvs = [typeof(CallConvCdecl)])]
