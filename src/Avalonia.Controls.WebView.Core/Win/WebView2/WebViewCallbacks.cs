@@ -121,16 +121,18 @@ internal partial class WebViewCallbacks(WeakReference<WebView2BaseAdapter> weakA
 
     public void Invoke(ICoreWebView2Controller sender, ICoreWebView2MoveFocusRequestedEventArgs e)
     {
-        if (weakAdapter.TryGetTarget(out var adapter)
-            && adapter.GetLostFocus() is { } handler)
+        if (weakAdapter.TryGetTarget(out var adapter))
         {
             var reason = e.GetReason();
-            handler.Invoke(adapter, reason switch
+            var hasMoved = adapter.OnMoveFocusRequested(reason switch
             {
                 COREWEBVIEW2_MOVE_FOCUS_REASON.COREWEBVIEW2_MOVE_FOCUS_REASON_NEXT => IWebViewAdapterWithFocus.LostFocusDirection.Next,
                 COREWEBVIEW2_MOVE_FOCUS_REASON.COREWEBVIEW2_MOVE_FOCUS_REASON_PREVIOUS => IWebViewAdapterWithFocus.LostFocusDirection.Previous,
                 _ => IWebViewAdapterWithFocus.LostFocusDirection.Unknown
             });
+            // Otherwise, WebView2 looks for the next window itself, or starts again in the page.
+            if (hasMoved)
+                e.SetHandled(true);
         }
     }
 

@@ -540,7 +540,8 @@ namespace Avalonia.Xpf.Controls
                 Core.WebViewAdapter.CompositorHostAdapterFactory comp when XpfCompositorHost.IsSupported =>
                     new XpfCompositorHost(new NativeWebViewCompositorHost(comp)),
 #else
-                Core.WebViewAdapter.CompositorHostAdapterFactory comp => new NativeWebViewCompositorHost(comp),
+                // Otherwise, Tab would stop twice in the web view.
+                Core.WebViewAdapter.CompositorHostAdapterFactory comp => new NativeWebViewCompositorHost(comp) { IsTabStop = false },
 #endif
                 Core.WebViewAdapter.NativeHostAdapterFactory native => new NativeWebViewControlHost(native),
                 Core.WebViewAdapter.UnavailableAdapterFactory unavailable =>
@@ -654,8 +655,26 @@ namespace Avalonia.Xpf.Controls
         private void WithFocusOnLostFocus(object? sender, Core.IWebViewAdapterWithFocus.LostFocusDirection e)
         {
             Core.WebViewDispatcher.VerifyAccess();
-            // TODO: add avalonia APIs once possible
-#if WPF
+#if AVALONIA
+            if (e != Core.IWebViewAdapterWithFocus.LostFocusDirection.Unknown)
+            {
+                // Avalonia may not have a focused element while the page has the focus of the system.
+                WithFocusOnGotFocus(sender, EventArgs.Empty);
+                // IFocusManager.TryMoveFocus can move in the wrong direction or hang before Avalonia 12.1.1.
+                // Not raised on the web view itself, because an offscreen one would send the key to the page.
+                var tab = new KeyEventArgs
+                {
+                    RoutedEvent = KeyDownEvent,
+                    Key = Key.Tab,
+                    PhysicalKey = PhysicalKey.Tab,
+                    KeyModifiers = e == Core.IWebViewAdapterWithFocus.LostFocusDirection.Next ? KeyModifiers.None : KeyModifiers.Shift
+                };
+                (this.GetVisualParent() as InputElement)?.RaiseEvent(tab);
+                // If the web view isn't focusable, it doesn't notice that another control has the focus now.
+                if (tab.Handled && !IsKeyboardFocusWithin)
+                    (sender as Core.IWebViewAdapterWithFocus)?.ResignFocus();
+            }
+#elif WPF
             switch (e)
             {
                 case Core.IWebViewAdapterWithFocus.LostFocusDirection.Next:
