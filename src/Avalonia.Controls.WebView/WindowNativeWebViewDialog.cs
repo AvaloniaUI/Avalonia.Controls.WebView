@@ -31,6 +31,11 @@ namespace Avalonia.Xpf.Controls
         {
             CompleteAdapter();
             
+#if WPF
+            // WebView2 has to know when its window moves.
+            LocationChanged += (_, _) => (_controlHostImpl as NativeWebViewControlHost)?.UpdateAdapterSize();
+#endif
+
             WindowStartupLocation = WindowStartupLocation.CenterOwner;
             Closing += (_, args) =>
             {

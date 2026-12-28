@@ -151,7 +151,7 @@ namespace Avalonia.Xpf.Controls
             }
 #elif WPF
             // The size could have been set before the adapter was created.
-            UpdateAdapterSize(RenderSize, VisualTreeHelper.GetDpi(this));
+            UpdateAdapterSize();
 #endif
         }
 
@@ -187,6 +187,8 @@ namespace Avalonia.Xpf.Controls
             base.OnDpiChanged(oldDpi, newDpi);
             UpdateAdapterSize(RenderSize, newDpi);
         }
+
+        internal void UpdateAdapterSize() => UpdateAdapterSize(RenderSize, VisualTreeHelper.GetDpi(this));
 
         // Native control host only moves and resizes the native handle, the adapter needs to be notified separately.
         private void UpdateAdapterSize(System.Windows.Size size, DpiScale dpi)
