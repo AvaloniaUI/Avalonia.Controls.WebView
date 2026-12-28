@@ -8,9 +8,9 @@ using Avalonia.Media;
 using Avalonia.Media.Imaging;
 using Avalonia.Platform;
 using Avalonia.Rendering.Composition;
+using Avalonia.Threading;
 #if WPF
 using Avalonia.Controls;
-using Avalonia.Threading;
 #endif
 
 #if AVALONIA
@@ -280,11 +280,33 @@ internal class NativeWebViewCompositorHost(WebViewAdapter.CompositorHostAdapterF
 
     internal void SendKey(KeyEventArgs e, bool press)
     {
-        if (TryGetAdapter() is IWebViewAdapterWithOffscreenInput input)
+        if (TryGetAdapter() is not IWebViewAdapterWithOffscreenInput input)
+            return;
+
+        if (!PageShortcuts.IsShortcut(e.Key, e.KeyModifiers))
         {
             e.Handled = input.KeyInput(press, e.PhysicalKey, e.KeySymbol, e.KeyModifiers);
+            return;
         }
+
+        if (ShortcutPreview?.Invoke(e, press) == true)
+        {
+            e.Handled = true;
+            return;
+        }
+
+        // The page gets the key after all handlers of the app, and before the next key.
+        Dispatcher.UIThread.Post(() =>
+        {
+            if (!e.Handled && TryGetAdapter() == input)
+                input.KeyInput(press, e.PhysicalKey, e.KeySymbol, e.KeyModifiers);
+        }, DispatcherPriority.Send);
     }
+
+    /// <summary>
+    /// Shows a shortcut to a host that doesn't get the key events of Avalonia. Returns whether the host handled it.
+    /// </summary>
+    internal Func<KeyEventArgs, bool, bool>? ShortcutPreview { get; set; }
 
     internal void SendText(TextInputEventArgs e)
     {

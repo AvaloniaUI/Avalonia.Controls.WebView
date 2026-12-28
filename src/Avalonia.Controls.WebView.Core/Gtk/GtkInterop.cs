@@ -383,6 +383,10 @@ internal static unsafe partial class GtkInterop
     internal static extern IntPtr gdk_x11_display_get_xdisplay(IntPtr display);
     [DllImport(LibGdk)]
     internal static extern void gdk_window_set_events(IntPtr window, int eventMask);
+    [DllImport(LibGdk)]
+    internal static extern int gdk_window_get_events(IntPtr window);
+    [DllImport(LibGdk)]
+    internal static extern IntPtr gdk_event_copy(IntPtr gdkEvent);
     [DllImport(LibGtk)]
     internal static extern void gtk_widget_add_events(IntPtr widget, int eventMask);
     [DllImport(LibGdk)]

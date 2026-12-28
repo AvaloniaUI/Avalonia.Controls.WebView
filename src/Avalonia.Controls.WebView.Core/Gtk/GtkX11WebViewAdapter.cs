@@ -3,6 +3,8 @@ using System.Runtime.CompilerServices;
 using System.Runtime.InteropServices;
 using System.Threading;
 using System.Threading.Tasks;
+using Avalonia.Input;
+using Avalonia.Interactivity;
 using Avalonia.Media;
 using Avalonia.Platform;
 using static Avalonia.Controls.Gtk.GtkInterop;
@@ -11,7 +13,7 @@ using static Avalonia.Controls.Gtk.X11Interop;
 
 namespace Avalonia.Controls.Gtk;
 
-internal sealed class GtkX11WebViewAdapter : GtkWebViewAdapter, IPlatformHandle
+internal sealed class GtkX11WebViewAdapter : GtkWebViewAdapter, IPlatformHandle, IWebViewAdapterWithInputRedirect
 {
     private static readonly IntPtr s_display = XOpenDisplay(IntPtr.Zero);
 
@@ -21,10 +23,16 @@ internal sealed class GtkX11WebViewAdapter : GtkWebViewAdapter, IPlatformHandle
     private static readonly unsafe IntPtr s_visibilityNotifyCallback =
         new((delegate* unmanaged[Cdecl]<IntPtr, IntPtr, IntPtr, int>)&VisibilityNotifyCallback);
 
+    private static readonly unsafe IntPtr s_keyCallback =
+        new((delegate* unmanaged[Cdecl]<IntPtr, GdkEvent*, IntPtr, int>)&KeyCallback);
+
     private const int GdkVisibilityNotifyMask = 1 << 17;
 
     private GtkSignal? _buttonPressSignal;
     private GtkSignal? _visibilityNotifySignal;
+    private GtkSignal? _keyPressSignal;
+    private GtkSignal? _keyReleaseSignal;
+    private readonly GtkKeyQueue _keyQueue;
 
     private readonly IntPtr _x11Window;
     private readonly X11KeyboardFocus _keyboardFocus;
@@ -42,7 +50,7 @@ internal sealed class GtkX11WebViewAdapter : GtkWebViewAdapter, IPlatformHandle
 
         var gdkWindow = gtk_widget_get_window(_windowHandle);
         _x11Window = gdk_x11_window_get_xid(gdkWindow);
-        _keyboardFocus = new X11KeyboardFocus(_x11Window);
+        _keyboardFocus = new X11KeyboardFocus(gdkWindow);
 
         // Reparenting this window into the Avalonia window takes it away from the window manager,
         // so the _NET_WM_FRAME_DRAWN replies GDK throttles drawing on never arrive.
@@ -52,7 +60,12 @@ internal sealed class GtkX11WebViewAdapter : GtkWebViewAdapter, IPlatformHandle
         // Reparenting also means no window manager and no XEmbed handshake, so a click on the page doesn't focus it.
         _buttonPressSignal = new GtkSignal(WebViewHandle, "button-press-event", s_buttonPressCallback, this);
         _visibilityNotifySignal = new GtkSignal(_windowHandle, "visibility-notify-event", s_visibilityNotifyCallback, this);
+        _keyQueue = new GtkKeyQueue(IsShortcut, ShowShortcutToApp);
+        _keyPressSignal = new GtkSignal(_windowHandle, "key-press-event", s_keyCallback, this);
+        _keyReleaseSignal = new GtkSignal(_windowHandle, "key-release-event", s_keyCallback, this);
     }
+
+    public event Action<RoutedEventArgs>? Input;
 
     protected override IntPtr ToplevelHandle => _windowHandle;
 
@@ -96,6 +109,54 @@ internal sealed class GtkX11WebViewAdapter : GtkWebViewAdapter, IPlatformHandle
             adapter._keyboardFocus.Request();
 
         return False;
+    }
+
+    [UnmanagedCallersOnly(CallConvs = [typeof(CallConvCdecl)])]
+    private static unsafe int KeyCallback(IntPtr widget, GdkEvent* gdkEvent, IntPtr data)
+        => GtkSignal.TryGetState<GtkX11WebViewAdapter>(data, out var adapter) && adapter._keyQueue.HoldBack(gdkEvent) ? True : False;
+
+    private static bool IsShortcut(GdkEventKey e)
+    {
+        var (key, _, modifiers) = FromGtk(e);
+        return PageShortcuts.IsShortcut(key, modifiers);
+    }
+
+    private void ShowShortcutToApp(GdkEventKey e, Action<bool> callback)
+    {
+        var (key, physicalKey, modifiers) = FromGtk(e);
+        var press = e.type == GdkEventType.GDK_KEY_PRESS;
+        WebViewDispatcher.InvokeAsync(() =>
+        {
+            var handled = false;
+            try
+            {
+                handled = PageShortcuts.Raise(Input, press, key, physicalKey, modifiers);
+            }
+            finally
+            {
+                RunOnGlibThreadAsync(() => callback(handled));
+            }
+        });
+    }
+
+    private static (Key, PhysicalKey, KeyModifiers) FromGtk(in GdkEventKey e)
+    {
+        var physicalKey = KeyTransform.PhysicalKeyFromScanCode(e.hardware_keycode);
+        return (KeyTransform.ToKey(e.keyval, physicalKey), physicalKey, FromGtk(e.state));
+    }
+
+    private static KeyModifiers FromGtk(GdkModifierType state)
+    {
+        var modifiers = KeyModifiers.None;
+        if (state.HasFlag(GdkModifierType.GDK_SHIFT_MASK))
+            modifiers |= KeyModifiers.Shift;
+        if (state.HasFlag(GdkModifierType.GDK_CONTROL_MASK))
+            modifiers |= KeyModifiers.Control;
+        if (state.HasFlag(GdkModifierType.GDK_ALT_MASK))
+            modifiers |= KeyModifiers.Alt;
+        if (state.HasFlag(GdkModifierType.GDK_MOD4_MASK))
+            modifiers |= KeyModifiers.Meta;
+        return modifiers;
     }
 
     public static Task<WebViewAdapter.NativeWebViewAdapterBuilder> CreateBuilder(
@@ -173,6 +234,9 @@ internal sealed class GtkX11WebViewAdapter : GtkWebViewAdapter, IPlatformHandle
     {
         Interlocked.Exchange(ref _buttonPressSignal, null)?.Dispose();
         Interlocked.Exchange(ref _visibilityNotifySignal, null)?.Dispose();
+        Interlocked.Exchange(ref _keyPressSignal, null)?.Dispose();
+        Interlocked.Exchange(ref _keyReleaseSignal, null)?.Dispose();
+        _keyQueue?.Dispose();
         _keyboardFocus?.Dispose(); // Null if the constructor failed
 
         var window = Interlocked.Exchange(ref _windowHandle, IntPtr.Zero);

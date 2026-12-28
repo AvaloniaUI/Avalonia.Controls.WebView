@@ -6,3 +6,8 @@ SetWindowLong
 WaitForSingleObject
 MapViewOfFile
 UnmapViewOfFile
+GetKeyState
+GetFocus
+SetFocus
+IsChild
+GetAncestor

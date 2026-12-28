@@ -10,21 +10,31 @@ namespace Avalonia.Controls.Gtk;
 /// Moves the X input focus between the window of the app and a GTK window inside it. Without the input focus, the GTK
 /// window gets keys only while the pointer is over it. Use this only on the GTK thread.
 /// </summary>
-internal sealed class X11KeyboardFocus(IntPtr window) : IDisposable
+internal sealed class X11KeyboardFocus : IDisposable
 {
     // The same in Xlib and XInput2
     private const int FocusIn = 9;
     private const int GenericEvent = 35;
     private const int RevertToParent = 2;
     private const int GdkFocusChangeMask = 1 << 14;
+    private const int GdkKeyMask = 1 << 10 | 1 << 11; // Press and release
 
     private static readonly unsafe IntPtr s_filterCallback =
         new((delegate* unmanaged[Cdecl]<XEventHeader*, IntPtr, IntPtr, int>)&FilterCallback);
 
     private readonly IntPtr _gdkDisplay = gdk_display_get_default();
+    private readonly IntPtr _gdkWindow;
+    private readonly IntPtr _window;
     private GCHandle _self;
     private IntPtr _appWindow;
     private IntPtr _appGdkWindow;
+
+    public X11KeyboardFocus(IntPtr gdkWindow)
+    {
+        _gdkWindow = gdkWindow;
+        _window = gdk_x11_window_get_xid(gdkWindow);
+        AcceptKeys(false);
+    }
 
     /// <summary>
     /// Whether the GTK window should have the input focus while the window of the app is active.
@@ -36,11 +46,12 @@ internal sealed class X11KeyboardFocus(IntPtr window) : IDisposable
         IsRequested = true;
         RunTrapped(display =>
         {
+            AcceptKeys(true);
             TrackAppWindow(FindAppWindow(display));
 
             // Another app can have the focus. The window manager focuses the window of the app when it becomes active.
             if (_appWindow != IntPtr.Zero && IsInAppWindow(display, GetFocus(display)))
-                XSetInputFocus(display, window, RevertToParent, IntPtr.Zero);
+                XSetInputFocus(display, _window, RevertToParent, IntPtr.Zero);
         });
     }
 
@@ -52,14 +63,23 @@ internal sealed class X11KeyboardFocus(IntPtr window) : IDisposable
         IsRequested = false;
         RunTrapped(display =>
         {
+            AcceptKeys(false);
             // When a focused window goes away, X11 focuses its parent, and then no window at all.
             var focus = GetFocus(display);
             if (_appWindow != IntPtr.Zero
-                && (focus == IntPtr.Zero || focus == window || focus == GetParent(display, window)))
+                && (focus == IntPtr.Zero || focus == _window || focus == GetParent(display, _window)))
             {
                 XSetInputFocus(display, _appWindow, RevertToParent, IntPtr.Zero);
             }
         });
+    }
+
+    // While the window of the app has the focus, X11 sends the keys to the window under the pointer. If that is the page,
+    // it has to leave them to the app.
+    private void AcceptKeys(bool accept)
+    {
+        var events = gdk_window_get_events(_gdkWindow);
+        gdk_window_set_events(_gdkWindow, accept ? events | GdkKeyMask : events & ~GdkKeyMask);
     }
 
     public void Dispose()
@@ -148,7 +168,7 @@ internal sealed class X11KeyboardFocus(IntPtr window) : IDisposable
     {
         var wmState = XInternAtom(display, "WM_STATE", false);
         var topmost = IntPtr.Zero;
-        for (var current = GetParent(display, window); current != IntPtr.Zero; current = GetParent(display, current))
+        for (var current = GetParent(display, _window); current != IntPtr.Zero; current = GetParent(display, current))
         {
             if (HasProperty(display, current, wmState))
                 return current;

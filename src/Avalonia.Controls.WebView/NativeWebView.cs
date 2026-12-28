@@ -25,6 +25,7 @@ using Avalonia.Threading;
 using Avalonia.Input;
 using Avalonia.Input.TextInput;
 using Avalonia.Interactivity;
+using Avalonia.VisualTree;
 using ControlSize = Avalonia.Size;
 #endif
 
@@ -551,7 +552,10 @@ namespace Avalonia.Xpf.Controls
             controlHostImpl.AdapterDestroyed += ControlHostImplOnAdapterDeinitialized;
 #if WPF
             if (controlHostImpl is XpfCompositorHost xpfHost)
+            {
                 xpfHost.WebViewGotFocus += (_, _) => SetLogicalFocus();
+                xpfHost.ShortcutPreview = RaiseShortcut;
+            }
 #endif
 
             _controlHostImplTcs.TrySetResult(controlHostImpl);
@@ -674,8 +678,41 @@ namespace Avalonia.Xpf.Controls
 #elif WPF
             element = s_getXpfHostDelegate(this) as AvInput.IInputElement;
 #endif
-            element?.RaiseEvent(obj);
+#if AVALONIA
+            var focusManager = TopLevel.GetTopLevel(this)?.FocusManager;
+            var focused = focusManager?.GetFocusedElement();
+
+            // Avalonia does this for the keys that it gets from the system.
+            if (obj is KeyEventArgs key && obj.RoutedEvent == KeyDownEvent)
+                RunKeyBindings(key);
+            element.RaiseEvent(obj);
+
+            // If the page has the focus of the system, Avalonia may not have a focused element, and then OnLostFocus isn't called.
+            if (focusManager?.GetFocusedElement() is { } newFocused && newFocused != focused && !IsKeyboardFocusWithin)
+                (TryGetAdapter() as Core.IWebViewAdapterWithFocus)?.ResignFocus();
+#elif WPF
+            if (obj is AvInput.KeyEventArgs key)
+                RaiseWithModifiers(key.KeyModifiers, () => element?.RaiseEvent(obj));
+            else
+                element?.RaiseEvent(obj);
+#endif
         }
+
+#if AVALONIA
+        private void RunKeyBindings(KeyEventArgs e)
+        {
+            for (Visual? visual = this; visual is not null && !e.Handled; visual = visual.GetVisualParent())
+            {
+                // A command can change the bindings.
+                foreach (var binding in (visual as InputElement)?.KeyBindings.ToArray() ?? [])
+                {
+                    if (e.Handled)
+                        break;
+                    binding.TryHandle(e);
+                }
+            }
+        }
+#endif
 
         private void ControlHostImplOnAdapterDeinitialized(object? sender, Core.IWebViewAdapter adapter)
         {
@@ -896,6 +933,61 @@ namespace Avalonia.Xpf.Controls
             {
                 adapterWithFocus.ResignFocus();
                 _hasResignedKeyboardFocus = true;
+            }
+        }
+
+        // XPF has no focused element while the page has the keyboard focus, so it doesn't raise the events of keys.
+        private bool RaiseShortcut(AvInput.KeyEventArgs e, bool press)
+        {
+            if (PresentationSource.FromVisual(this) is not { } source)
+                return false;
+
+            var handled = false;
+            RaiseWithModifiers(e.KeyModifiers, () =>
+                handled = Raise(press ? Keyboard.PreviewKeyDownEvent : Keyboard.PreviewKeyUpEvent)
+                    || Raise(press ? Keyboard.KeyDownEvent : Keyboard.KeyUpEvent));
+            return handled;
+
+            bool Raise(RoutedEvent routedEvent)
+            {
+                // Both enums have the same values.
+                var args = new KeyEventArgs(Keyboard.PrimaryDevice, source, Environment.TickCount, (Key)(int)e.Key)
+                {
+                    RoutedEvent = routedEvent
+                };
+                RaiseEvent(args);
+                return args.Handled;
+            }
+        }
+
+        // XPF takes the modifiers of a key from the events of the modifier keys, and those go to the page.
+        private void RaiseWithModifiers(AvInput.KeyModifiers modifiers, Action raise)
+        {
+            var host = s_getXpfHostDelegate(this) as AvInput.IInputElement;
+            // Both enums have the same values.
+            var missing = modifiers & ~(AvInput.KeyModifiers)Keyboard.Modifiers;
+            RaiseModifiers(AvInput.InputElement.KeyDownEvent);
+            try
+            {
+                raise();
+            }
+            finally
+            {
+                RaiseModifiers(AvInput.InputElement.KeyUpEvent);
+            }
+
+            void RaiseModifiers(global::Avalonia.Interactivity.RoutedEvent routedEvent)
+            {
+                RaiseModifier(AvInput.KeyModifiers.Control, AvInput.Key.LeftCtrl, AvInput.PhysicalKey.ControlLeft);
+                RaiseModifier(AvInput.KeyModifiers.Shift, AvInput.Key.LeftShift, AvInput.PhysicalKey.ShiftLeft);
+                RaiseModifier(AvInput.KeyModifiers.Alt, AvInput.Key.LeftAlt, AvInput.PhysicalKey.AltLeft);
+                RaiseModifier(AvInput.KeyModifiers.Meta, AvInput.Key.LWin, AvInput.PhysicalKey.MetaLeft);
+
+                void RaiseModifier(AvInput.KeyModifiers modifier, AvInput.Key key, AvInput.PhysicalKey physicalKey)
+                {
+                    if (missing.HasFlag(modifier))
+                        host?.RaiseEvent(new AvInput.KeyEventArgs { RoutedEvent = routedEvent, Key = key, PhysicalKey = physicalKey });
+                }
             }
         }
 

@@ -44,6 +44,12 @@ internal sealed class XpfCompositorHost : Decorator, INativeWebViewControlImpl
     /// </summary>
     public event EventHandler? WebViewGotFocus;
 
+    /// <inheritdoc cref="NativeWebViewCompositorHost.ShortcutPreview"/>
+    public Func<Avalonia.Input.KeyEventArgs, bool, bool>? ShortcutPreview
+    {
+        set => _control.ShortcutPreview = value;
+    }
+
     public static bool IsSupported { get; } = Type.GetType(AvaloniaHostTypeName, throwOnError: false) is not null;
 
     public event EventHandler<IWebViewAdapter>? AdapterCreated

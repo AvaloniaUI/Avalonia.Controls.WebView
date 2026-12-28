@@ -13,8 +13,14 @@ internal partial class WebViewCallbacks(WeakReference<WebView2BaseAdapter> weakA
     ICoreWebView2NavigationCompletedEventHandler, ICoreWebView2WebMessageReceivedEventHandler,
     ICoreWebView2NewWindowRequestedEventHandler, ICoreWebView2WebResourceRequestedEventHandler,
     ICoreWebView2MoveFocusRequestedEventHandler, ICoreWebView2FocusChangedEventHandler, ICoreWebView2CursorChangedEventHandler,
-    ICoreWebView2ProcessFailedEventHandler
+    ICoreWebView2ProcessFailedEventHandler, ICoreWebView2AcceleratorKeyPressedEventHandler
 {
+    public void Invoke(ICoreWebView2Controller sender, ICoreWebView2AcceleratorKeyPressedEventArgs e)
+    {
+        if (weakAdapter.TryGetTarget(out var adapter) && adapter.OnAcceleratorKeyPressed(e))
+            e.SetHandled(true);
+    }
+
     public void Invoke(ICoreWebView2 sender, ICoreWebView2NavigationStartingEventArgs e)
     {
         if (weakAdapter.TryGetTarget(out var adapter)
