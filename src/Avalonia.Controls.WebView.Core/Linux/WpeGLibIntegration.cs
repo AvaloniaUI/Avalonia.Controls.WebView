@@ -16,6 +16,7 @@ namespace Avalonia.Controls.Linux;
 internal static class WpeGLibIntegration
 {
     private static Pump? s_webKitPump;
+    private static Pump? s_defaultPump;
 
     /// <summary>
     /// Call this before the first call that creates a WebKit or WPE object: they keep the context of their thread.
@@ -31,13 +32,22 @@ internal static class WpeGLibIntegration
         WpeInterop.g_main_context_push_thread_default(context);
         s_webKitPump = new Pump(context);
         s_webKitPump.Start();
+    }
 
-        // WebKit registers the app on the accessibility bus. The requests arrive in the default context, and
-        // a client waits forever without an answer. The GTK thread answers them, if there is one, or the
-        // main loop of Avalonia, if it is the one of GLib.
-        var defaultContext = WpeInterop.g_main_context_default();
-        if (!WpeInterop.g_main_context_is_owner(defaultContext))
-            new Pump(defaultContext, maxTimeout: 500).Start();
+    /// <summary>
+    /// Serves the default context of the process, until another thread or the main loop of Avalonia runs it.
+    /// WebKit registers the app on the accessibility bus. The requests arrive in the default context, and a client
+    /// waits forever without an answer.
+    /// </summary>
+    public static void EnsureDefaultContextServed()
+    {
+        Dispatcher.UIThread.VerifyAccess();
+
+        if (s_defaultPump is not null)
+            return;
+
+        s_defaultPump = new Pump(WpeInterop.g_main_context_default(), maxTimeout: 500);
+        s_defaultPump.Start();
     }
 
     public static void Wakeup() => s_webKitPump?.Wakeup();
@@ -111,6 +121,10 @@ internal static class WpeGLibIntegration
 
         private void Dispatch()
         {
+            // Avalonia can use the main loop of GLib, which then runs the default context on this thread.
+            if (this == s_defaultPump && WpeInterop.g_main_context_is_owner(context))
+                return;
+
             Iterate(false);
             Prepare();
         }

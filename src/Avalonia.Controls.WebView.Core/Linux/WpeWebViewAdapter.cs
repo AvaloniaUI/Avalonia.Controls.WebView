@@ -109,6 +109,7 @@ internal sealed unsafe class WpeWebViewAdapter
         _backend.FrameReady = OnFrameReady;
 
         LinuxWebKitSelection.Current.OnLoading(WebViewAdapterType.WpeWebKit);
+        WpeGLibIntegration.EnsureDefaultContextServed();
 
         if (args.IsEphemeral)
         {
