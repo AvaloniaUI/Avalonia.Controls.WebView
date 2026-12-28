@@ -258,18 +258,14 @@ internal static unsafe partial class WpeInterop
     public static partial IntPtr g_main_context_default();
 
     [LibraryImport(LibGLib)]
-    public static partial IntPtr g_main_context_ref_thread_default();
+    public static partial IntPtr g_main_context_new();
 
     [LibraryImport(LibGLib)]
-    public static partial void g_main_context_unref(IntPtr context);
+    public static partial void g_main_context_push_thread_default(IntPtr context);
 
     [LibraryImport(LibGLib)]
     [return: MarshalAs(UnmanagedType.Bool)]
     public static partial bool g_main_context_iteration(IntPtr context, [MarshalAs(UnmanagedType.Bool)] bool mayBlock);
-
-    [LibraryImport(LibGLib)]
-    [return: MarshalAs(UnmanagedType.Bool)]
-    public static partial bool g_main_context_pending(IntPtr context);
 
     [LibraryImport(LibGLib)]
     [return: MarshalAs(UnmanagedType.Bool)]
@@ -284,13 +280,6 @@ internal static unsafe partial class WpeInterop
 
     [LibraryImport(LibGLib)]
     public static partial int g_main_context_query(IntPtr context, int maxPriority, int* timeout, GPollFD* fds, int nFds);
-
-    [LibraryImport(LibGLib)]
-    [return: MarshalAs(UnmanagedType.Bool)]
-    public static partial bool g_main_context_check(IntPtr context, int maxPriority, GPollFD* fds, int nFds);
-
-    [LibraryImport(LibGLib)]
-    public static partial void g_main_context_dispatch(IntPtr context);
 
     [LibraryImport(LibGLib)]
     public static partial void g_main_context_wakeup(IntPtr context);

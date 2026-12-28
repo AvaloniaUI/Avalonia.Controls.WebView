@@ -90,6 +90,7 @@ internal sealed unsafe class WpeWebViewAdapter
     {
         _parentControl = parent;
         Dispatcher.UIThread.VerifyAccess();
+        WpeGLibIntegration.EnsureStarted();
 
         _selfHandle = GCHandle.Alloc(this);
         var selfPtr = GCHandle.ToIntPtr(_selfHandle);
@@ -140,13 +141,9 @@ internal sealed unsafe class WpeWebViewAdapter
             _userContentManager = WpeInterop.g_object_ref(viewContentManager);
         }
 
-        // 1. Make sure that the GLib pump runs (WebKit needs it for internal IPC)
-        WpeGLibIntegration.AddView();
-
-        // Pump a few iterations to let WebKit finish internal setup
-        var ctx = WpeInterop.g_main_context_default();
+        // 1. Pump a few iterations to let WebKit finish internal setup
         for (int i = 0; i < 10; i++)
-            WpeInterop.g_main_context_iteration(ctx, false);
+            WpeGLibIntegration.Iterate(false);
 
         // 2. Attach the view backend
         _currentDeviceScale = (float)(TopLevel.GetTopLevel(_parentControl!)?.RenderScaling ?? 1.0);
@@ -690,9 +687,8 @@ internal sealed unsafe class WpeWebViewAdapter
     {
         if (!task.IsCompleted && Dispatcher.UIThread.CheckAccess())
         {
-            var ctx = WpeInterop.g_main_context_default();
             while (!task.IsCompleted)
-                WpeInterop.g_main_context_iteration(ctx, true);
+                WpeGLibIntegration.Iterate(true);
         }
 
         WpeGLibIntegration.Wakeup();
@@ -853,11 +849,8 @@ internal sealed unsafe class WpeWebViewAdapter
         _backend = null;
 
         // Pump GLib iterations to let WebKit/WPE finalize Wayland resource cleanup.
-        var ctx = WpeInterop.g_main_context_default();
         for (int i = 0; i < 10; i++)
-            WpeInterop.g_main_context_iteration(ctx, false);
-
-        WpeGLibIntegration.RemoveView();
+            WpeGLibIntegration.Iterate(false);
 
         if (_selfHandle.IsAllocated)
             _selfHandle.Free();
