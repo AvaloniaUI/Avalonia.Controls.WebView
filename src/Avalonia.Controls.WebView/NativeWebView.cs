@@ -41,9 +41,9 @@ namespace Avalonia.Xpf.Controls
     // ReSharper disable RedundantNameQualifier
     public class NativeWebView : Control, Core.IWebView, Core.IWebViewHolder
     {
-        // XPF has no host for adapters that render offscreen.
+        // Adapters that render offscreen need a host from XPF, which WPF doesn't have.
 #if WPF
-        internal const bool SupportsCompositorHost = false;
+        internal static bool SupportsCompositorHost => XpfCompositorHost.IsSupported;
 #else
         internal const bool SupportsCompositorHost = true;
 #endif
@@ -531,7 +531,10 @@ namespace Avalonia.Xpf.Controls
                 SupportsCompositorHost);
             INativeWebViewControlImpl controlHostImpl = adapterFactory switch
             {
-#if !WPF
+#if WPF
+                Core.WebViewAdapter.CompositorHostAdapterFactory comp when XpfCompositorHost.IsSupported =>
+                    new XpfCompositorHost(new NativeWebViewCompositorHost(comp)),
+#else
                 Core.WebViewAdapter.CompositorHostAdapterFactory comp => new NativeWebViewCompositorHost(comp),
 #endif
                 Core.WebViewAdapter.NativeHostAdapterFactory native => new NativeWebViewControlHost(native),
@@ -542,6 +545,11 @@ namespace Avalonia.Xpf.Controls
 
             controlHostImpl.AdapterCreated += ControlHostImplOnAdapterCreated;
             controlHostImpl.AdapterDestroyed += ControlHostImplOnAdapterDeinitialized;
+#if WPF
+            // The page has the keyboard focus. Only the logical focus of XPF has to follow.
+            if (controlHostImpl is XpfCompositorHost xpfHost)
+                xpfHost.WebViewGotFocus += (_, _) => FocusManager.SetFocusedElement(FocusManager.GetFocusScope(this), this);
+#endif
 
             _controlHostImplTcs.TrySetResult(controlHostImpl);
             AdapterInfo = _factoryInfo = adapterFactory?.Info ?? AvPlatform.WebViewAdapterInfo.PlatformNotSupported();
@@ -835,6 +843,22 @@ namespace Avalonia.Xpf.Controls
                 adapterWithFocus.Focus();
             }
         }
+
+#if WPF
+        protected override void OnGotKeyboardFocus(KeyboardFocusChangedEventArgs e)
+        {
+            base.OnGotKeyboardFocus(e);
+            if (e.NewFocus != this || TryGetImpl() is not XpfCompositorHost host)
+                return;
+
+            // After the current input event: otherwise, the Tab key that moved the focus here also moves it away from the page.
+            _ = Dispatcher.InvokeAsync(() =>
+            {
+                if (IsKeyboardFocused)
+                    host.FocusWebView();
+            }, DispatcherPriority.Input);
+        }
+#endif
 
 #if WPF
         protected override void OnLostFocus(RoutedEventArgs e)

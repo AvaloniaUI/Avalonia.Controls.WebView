@@ -1,0 +1,60 @@
+using System;
+using System.Diagnostics.CodeAnalysis;
+using System.Threading.Tasks;
+using System.Windows;
+using System.Windows.Controls;
+using IWebViewAdapter = Avalonia.Controls.IWebViewAdapter;
+
+namespace Avalonia.Xpf.Controls;
+
+/// <summary>
+/// Shows a <see cref="NativeWebViewCompositorHost"/>, which is an Avalonia control, in the visual tree of XPF.
+/// </summary>
+internal sealed class XpfCompositorHost : Decorator, INativeWebViewControlImpl
+{
+    // Only the PresentationCore of XPF has this type. This project compiles against the one of WPF.
+    private const string AvaloniaHostTypeName = "Atlantis.AvaloniaHost, PresentationCore";
+
+    private readonly NativeWebViewCompositorHost _control;
+
+    [DynamicDependency(DynamicallyAccessedMemberTypes.PublicParameterlessConstructor | DynamicallyAccessedMemberTypes.PublicProperties,
+        "Atlantis.AvaloniaHost", "PresentationCore")]
+    public XpfCompositorHost(NativeWebViewCompositorHost control)
+    {
+        _control = control;
+        var hostType = Type.GetType(AvaloniaHostTypeName, throwOnError: true)!;
+        var host = (UIElement)Activator.CreateInstance(hostType)!;
+        hostType.GetProperty("Content")!.SetValue(host, control);
+        Child = host;
+        control.GotFocus += (_, _) => WebViewGotFocus?.Invoke(this, EventArgs.Empty);
+    }
+
+    /// <summary>
+    /// Raised when the page gets the keyboard focus of Avalonia. XPF has no focused element then.
+    /// </summary>
+    public event EventHandler? WebViewGotFocus;
+
+    public static bool IsSupported { get; } = Type.GetType(AvaloniaHostTypeName, throwOnError: false) is not null;
+
+    public event EventHandler<IWebViewAdapter>? AdapterCreated
+    {
+        add => _control.AdapterCreated += value;
+        remove => _control.AdapterCreated -= value;
+    }
+
+    public event EventHandler<IWebViewAdapter>? AdapterDestroyed
+    {
+        add => _control.AdapterDestroyed += value;
+        remove => _control.AdapterDestroyed -= value;
+    }
+
+    public IWebViewAdapter? TryGetAdapter() => _control.TryGetAdapter();
+
+    public Task<IWebViewAdapter?> GetAdapterAsync() => _control.GetAdapterAsync();
+
+    public void FocusWebView() => _control.FocusWebView();
+
+    public IDisposable BeginReparenting(bool yieldOnLayoutBeforeExiting) => _control.BeginReparenting(yieldOnLayoutBeforeExiting);
+
+    public IAsyncDisposable BeginReparentingAsync() => _control.BeginReparentingAsync();
+}

@@ -33,6 +33,9 @@
     <Compile Include="..\Avalonia.Controls.WebView\NativeWebViewControlHost.cs">
       <Link>NativeWebViewControlHost.cs</Link>
     </Compile>
+    <Compile Include="..\Avalonia.Controls.WebView\NativeWebViewCompositorHost.cs">
+      <Link>NativeWebViewCompositorHost.cs</Link>
+    </Compile>
     <Compile Include="..\Avalonia.Controls.WebView\NativeWebDialog.cs">
       <Link>NativeWebDialog.cs</Link>
     </Compile>

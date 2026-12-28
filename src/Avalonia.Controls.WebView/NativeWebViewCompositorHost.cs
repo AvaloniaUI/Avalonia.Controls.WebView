@@ -8,6 +8,10 @@ using Avalonia.Media;
 using Avalonia.Media.Imaging;
 using Avalonia.Platform;
 using Avalonia.Rendering.Composition;
+#if WPF
+using Avalonia.Controls;
+using Avalonia.Threading;
+#endif
 
 #if AVALONIA
 namespace Avalonia.Controls;
