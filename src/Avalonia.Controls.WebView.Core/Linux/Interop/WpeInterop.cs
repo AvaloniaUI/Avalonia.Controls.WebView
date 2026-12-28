@@ -207,6 +207,9 @@ internal static unsafe partial class WpeInterop
     [LibraryImport(LibWpeWebKit)]
     public static partial IntPtr webkit_network_session_get_cookie_manager(IntPtr session);
 
+    [LibraryImport(LibWpeWebKit, StringMarshalling = StringMarshalling.Utf8)]
+    public static partial void webkit_cookie_manager_set_persistent_storage(IntPtr cookieManager, string filename, int storage);
+
     [LibraryImport(LibWpeWebKit)]
     public static partial void webkit_cookie_manager_add_cookie(
         IntPtr cookieManager, IntPtr cookie, IntPtr cancellable,
