@@ -31,12 +31,6 @@ namespace Avalonia.Xpf.Controls
         {
             CompleteAdapter();
             
-#if WPF
-            SizeChanged += OnSizeChanged;
-            LocationChanged += OnLocationOrStateChanged;
-            StateChanged += OnLocationOrStateChanged;
-#endif
-
             WindowStartupLocation = WindowStartupLocation.CenterOwner;
             Closing += (_, args) =>
             {
@@ -154,17 +148,6 @@ namespace Avalonia.Xpf.Controls
             }
             return true;
         }
-
-#if WPF
-        private void OnSizeChanged(object sender, SizeChangedEventArgs e)
-        {
-            TryGetAdapter()?.SizeChanged(PixelSize.FromSizeWithDpi(new Size(e.NewSize.Width, e.NewSize.Height), VisualTreeHelper.GetDpi(this).DpiScaleX));
-        }
-        private void OnLocationOrStateChanged(object? sender, EventArgs e)
-        {
-            TryGetAdapter()?.SizeChanged(PixelSize.FromSizeWithDpi(new Size(Width, Height), VisualTreeHelper.GetDpi(this).DpiScaleX));
-        }
-#endif
 
 #if WPF
         public IPlatformHandle? TryGetPlatformHandle() => XpfWpfAbstraction.GetAvaloniaTopLevelForWindow(this)?.TryGetPlatformHandle();
