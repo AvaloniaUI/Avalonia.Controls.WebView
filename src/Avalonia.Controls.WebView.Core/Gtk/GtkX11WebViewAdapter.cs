@@ -18,7 +18,13 @@ internal sealed class GtkX11WebViewAdapter : GtkWebViewAdapter, IPlatformHandle
     private static readonly unsafe IntPtr s_buttonPressCallback =
         new((delegate* unmanaged[Cdecl]<IntPtr, GdkEvent*, IntPtr, int>)&ButtonPressCallback);
 
+    private static readonly unsafe IntPtr s_visibilityNotifyCallback =
+        new((delegate* unmanaged[Cdecl]<IntPtr, IntPtr, IntPtr, int>)&VisibilityNotifyCallback);
+
+    private const int GdkVisibilityNotifyMask = 1 << 17;
+
     private GtkSignal? _buttonPressSignal;
+    private GtkSignal? _visibilityNotifySignal;
 
     private readonly IntPtr _x11Window;
     private readonly X11KeyboardFocus _keyboardFocus;
@@ -31,6 +37,7 @@ internal sealed class GtkX11WebViewAdapter : GtkWebViewAdapter, IPlatformHandle
         _windowHandle = gtk_window_new(0 /* GTK_WINDOW_TOPLEVEL */);
         gtk_container_add(_windowHandle, WebViewHandle);
         gtk_widget_show_all(WebViewHandle);
+        gtk_widget_add_events(_windowHandle, GdkVisibilityNotifyMask);
         gtk_widget_realize(_windowHandle);
 
         var gdkWindow = gtk_widget_get_window(_windowHandle);
@@ -44,6 +51,7 @@ internal sealed class GtkX11WebViewAdapter : GtkWebViewAdapter, IPlatformHandle
 
         // Reparenting also means no window manager and no XEmbed handshake, so a click on the page doesn't focus it.
         _buttonPressSignal = new GtkSignal(WebViewHandle, "button-press-event", s_buttonPressCallback, this);
+        _visibilityNotifySignal = new GtkSignal(_windowHandle, "visibility-notify-event", s_visibilityNotifyCallback, this);
     }
 
     protected override IntPtr ToplevelHandle => _windowHandle;
@@ -77,6 +85,16 @@ internal sealed class GtkX11WebViewAdapter : GtkWebViewAdapter, IPlatformHandle
         }
 
         // Never handled here: WebKit still gets the click.
+        return False;
+    }
+
+    [UnmanagedCallersOnly(CallConvs = [typeof(CallConvCdecl)])]
+    private static int VisibilityNotifyCallback(IntPtr widget, IntPtr gdkEvent, IntPtr data)
+    {
+        // X11 can't focus a hidden window. The host shows the window after it focuses a new or hidden web view.
+        if (GtkSignal.TryGetState<GtkX11WebViewAdapter>(data, out var adapter) && adapter._keyboardFocus.IsRequested)
+            adapter._keyboardFocus.Request();
+
         return False;
     }
 
@@ -154,6 +172,7 @@ internal sealed class GtkX11WebViewAdapter : GtkWebViewAdapter, IPlatformHandle
     protected override void DisposeSafe(bool disposing)
     {
         Interlocked.Exchange(ref _buttonPressSignal, null)?.Dispose();
+        Interlocked.Exchange(ref _visibilityNotifySignal, null)?.Dispose();
         _keyboardFocus?.Dispose(); // Null if the constructor failed
 
         var window = Interlocked.Exchange(ref _windowHandle, IntPtr.Zero);

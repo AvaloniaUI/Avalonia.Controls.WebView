@@ -96,6 +96,7 @@ namespace Avalonia.Xpf.Controls
         private bool _hostPublished;
 #if WPF
         private bool _ignoreKeyboardFocus;
+        private bool _hasResignedKeyboardFocus;
 #endif
 
         static NativeWebView()
@@ -617,6 +618,10 @@ namespace Avalonia.Xpf.Controls
                     Focus();
                 }
 #endif
+                // For example, the web view isn't focusable. On Linux, the other control would not get the keys back,
+                // because a click on it doesn't change its focus.
+                if (OperatingSystem.IsLinux() && !IsKeyboardFocusWithin)
+                    (sender as Core.IWebViewAdapterWithFocus)?.ResignFocus();
             }
             finally
             {
@@ -854,8 +859,33 @@ namespace Avalonia.Xpf.Controls
         protected override void OnGotKeyboardFocus(KeyboardFocusChangedEventArgs e)
         {
             base.OnGotKeyboardFocus(e);
-            if (e.NewFocus == this)
-                FocusCompositorHost();
+            if (e.NewFocus != this)
+                return;
+
+            FocusCompositorHost();
+            if (_hasResignedKeyboardFocus
+                && !_ignoreFocusChanges
+                && TryGetAdapter() is Core.IWebViewAdapterWithFocus adapterWithFocus)
+            {
+                adapterWithFocus.Focus();
+            }
+            _hasResignedKeyboardFocus = false;
+        }
+
+        // The web view keeps the logical focus when the keyboard focus moves to another focus scope, such as a toolbar.
+        // Without a new focus, the window was deactivated, or the page has the focus.
+        protected override void OnLostKeyboardFocus(KeyboardFocusChangedEventArgs e)
+        {
+            base.OnLostKeyboardFocus(e);
+            if (e.NewFocus is not null
+                && IsFocused
+                && !IsKeyboardFocusWithin
+                && !_ignoreFocusChanges
+                && TryGetAdapter() is Core.IWebViewAdapterWithFocus adapterWithFocus)
+            {
+                adapterWithFocus.ResignFocus();
+                _hasResignedKeyboardFocus = true;
+            }
         }
 
         // The page has the keyboard focus. Only the logical focus of XPF has to follow.
