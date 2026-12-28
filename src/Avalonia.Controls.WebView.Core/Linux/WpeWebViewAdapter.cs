@@ -2,6 +2,7 @@ using System;
 using System.Collections.Generic;
 using System.Net;
 using System.Runtime.InteropServices;
+using System.Text;
 using System.Threading;
 using System.Threading.Tasks;
 using Avalonia.Controls.Linux.Interop;
@@ -529,12 +530,21 @@ internal sealed unsafe class WpeWebViewAdapter
 
     private string? _lastKeySymbol; // Track last key press symbol to avoid double text input
 
+    // Avalonia reports no symbol for some keys, for example Shift+1. Such a key waits for its text.
+    private (PhysicalKey Key, uint Keycode, uint Modifiers)? _keyWithoutSymbol;
+    private (PhysicalKey Key, uint Keysym) _keyFromText;
+
     public bool KeyInput(bool press, PhysicalKey physical, string? symbol, KeyModifiers modifiers)
     {
         if (_backend is null || _disposed) return false;
 
         if (press)
             _lastKeySymbol = symbol;
+
+        // No text came for this key, so the page didn't get its press either.
+        var isUnsentRelease = !press && _keyWithoutSymbol?.Key == physical;
+        _keyWithoutSymbol = null;
+        if (isUnsentRelease) return false;
 
         var xkbKeycode = PhysicalKeyToXkb(physical);
         if (xkbKeycode == 0) return false;
@@ -547,6 +557,22 @@ internal sealed unsafe class WpeWebViewAdapter
         {
             var codepoint = (uint)char.ConvertToUtf32(symbol, 0);
             keysym = _backend.UnicodeToKeysym(codepoint);
+        }
+
+        if (keysym == 0)
+            keysym = NumPadToNavigationKeysym(physical);
+
+        if (keysym == 0)
+        {
+            if (press && (modifiers & (KeyModifiers.Control | KeyModifiers.Alt | KeyModifiers.Meta)) == 0)
+            {
+                // Not handled, otherwise Avalonia doesn't report the text.
+                _keyWithoutSymbol = (physical, xkbKeycode, MapModifiers(modifiers));
+                return false;
+            }
+
+            if (!press && _keyFromText.Key == physical)
+                keysym = _keyFromText.Keysym;
         }
 
         _backend.KeyInput(press, keysym, xkbKeycode, MapModifiers(modifiers));
@@ -566,6 +592,18 @@ internal sealed unsafe class WpeWebViewAdapter
             return false;
         }
         _lastKeySymbol = null;
+
+        if (_keyWithoutSymbol is { } key
+            && _backend is not null
+            && Rune.TryGetRuneAt(text, 0, out var rune)
+            && rune.Utf16SequenceLength == text.Length)
+        {
+            _keyWithoutSymbol = null;
+            _keyFromText = (key.Key, _backend.UnicodeToKeysym((uint)rune.Value));
+            _backend.KeyInput(true, _keyFromText.Keysym, key.Keycode, key.Modifiers);
+            WpeGLibIntegration.Wakeup();
+            return true;
+        }
 
         // Inject composed text into the focused element via JavaScript.
         // Escape backslashes and single quotes for the JS string literal.
@@ -938,6 +976,25 @@ internal sealed unsafe class WpeWebViewAdapter
         PhysicalKey.ScrollLock => 0xff14,
         PhysicalKey.NumLock => 0xff7f,
         PhysicalKey.ContextMenu => 0xff67,
+        _ => 0
+    };
+
+    /// <summary>
+    /// Maps the keys of the number pad to XKB keysyms for when they have no symbol, because NumLock is off.
+    /// </summary>
+    private static uint NumPadToNavigationKeysym(PhysicalKey key) => key switch
+    {
+        PhysicalKey.NumPad0 => PhysicalKeyToKeysym(PhysicalKey.Insert),
+        PhysicalKey.NumPad1 => PhysicalKeyToKeysym(PhysicalKey.End),
+        PhysicalKey.NumPad2 => PhysicalKeyToKeysym(PhysicalKey.ArrowDown),
+        PhysicalKey.NumPad3 => PhysicalKeyToKeysym(PhysicalKey.PageDown),
+        PhysicalKey.NumPad4 => PhysicalKeyToKeysym(PhysicalKey.ArrowLeft),
+        PhysicalKey.NumPad5 => 0xff9d, // KP_Begin
+        PhysicalKey.NumPad6 => PhysicalKeyToKeysym(PhysicalKey.ArrowRight),
+        PhysicalKey.NumPad7 => PhysicalKeyToKeysym(PhysicalKey.Home),
+        PhysicalKey.NumPad8 => PhysicalKeyToKeysym(PhysicalKey.ArrowUp),
+        PhysicalKey.NumPad9 => PhysicalKeyToKeysym(PhysicalKey.PageUp),
+        PhysicalKey.NumPadDecimal => PhysicalKeyToKeysym(PhysicalKey.Delete),
         _ => 0
     };
 
