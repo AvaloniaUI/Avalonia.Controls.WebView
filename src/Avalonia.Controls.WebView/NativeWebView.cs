@@ -720,6 +720,14 @@ namespace Avalonia.Xpf.Controls
                 withFocus.LostFocus += WithFocusOnLostFocus;
                 withFocus.GotFocus += WithFocusOnGotFocus;
 
+#if WPF
+                // Another focus scope, such as a toolbar, can have the keyboard focus.
+                if (IsFocused && Keyboard.FocusedElement is not null && !IsKeyboardFocusWithin)
+                {
+                    _hasResignedKeyboardFocus = true;
+                }
+                else
+#endif
                 if (IsFocused)
                 {
                     withFocus.Focus();
@@ -872,12 +880,15 @@ namespace Avalonia.Xpf.Controls
             _hasResignedKeyboardFocus = false;
         }
 
-        // The web view keeps the logical focus when the keyboard focus moves to another focus scope, such as a toolbar.
-        // Without a new focus, the window was deactivated, or the page has the focus.
+        // OnLostFocus isn't enough: the web view keeps the logical focus when the keyboard focus moves to another focus
+        // scope, such as a toolbar, or to an Avalonia control in the window. The latter has no new focus in WPF.
         protected override void OnLostKeyboardFocus(KeyboardFocusChangedEventArgs e)
         {
             base.OnLostKeyboardFocus(e);
-            if (e.NewFocus is not null
+            // Elsewhere, and in the compositor host, no new focus can also mean that the page has it.
+            var hasLeftPage = e.NewFocus is not null
+                || (OperatingSystem.IsLinux() && TryGetImpl() is not XpfCompositorHost);
+            if (hasLeftPage
                 && IsFocused
                 && !IsKeyboardFocusWithin
                 && !_ignoreFocusChanges
@@ -931,6 +942,9 @@ namespace Avalonia.Xpf.Controls
 #endif
         {
             base.OnLostFocus(e);
+#if WPF
+            _hasResignedKeyboardFocus = false;
+#endif
             if (!_ignoreFocusChanges
                 && TryGetAdapter() is Core.IWebViewAdapterWithFocus adapterWithFocus)
             {
