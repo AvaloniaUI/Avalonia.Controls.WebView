@@ -32,9 +32,8 @@ namespace Avalonia.Xpf.Controls
             CompleteAdapter();
             
 #if WPF
-            SizeChanged += OnSizeChanged;
-            LocationChanged += OnLocationOrStateChanged;
-            StateChanged += OnLocationOrStateChanged;
+            // WebView2 has to know when its window moves.
+            LocationChanged += (_, _) => (_controlHostImpl as NativeWebViewControlHost)?.UpdateAdapterSize();
 #endif
 
             WindowStartupLocation = WindowStartupLocation.CenterOwner;
@@ -47,7 +46,10 @@ namespace Avalonia.Xpf.Controls
             {
                 _controlHostImpl = await adapterFactory switch
                 {
-#if !WPF
+#if WPF
+                    Core.WebViewAdapter.CompositorHostAdapterFactory comp when XpfCompositorHost.IsSupported =>
+                        new XpfCompositorHost(new NativeWebViewCompositorHost(comp)),
+#else
                     Core.WebViewAdapter.CompositorHostAdapterFactory comp => new NativeWebViewCompositorHost(comp),
 #endif
                     Core.WebViewAdapter.NativeHostAdapterFactory native => new NativeWebViewControlHost(native),
@@ -154,17 +156,6 @@ namespace Avalonia.Xpf.Controls
             }
             return true;
         }
-
-#if WPF
-        private void OnSizeChanged(object sender, SizeChangedEventArgs e)
-        {
-            TryGetAdapter()?.SizeChanged(PixelSize.FromSizeWithDpi(new Size(e.NewSize.Width, e.NewSize.Height), VisualTreeHelper.GetDpi(this).DpiScaleX));
-        }
-        private void OnLocationOrStateChanged(object? sender, EventArgs e)
-        {
-            TryGetAdapter()?.SizeChanged(PixelSize.FromSizeWithDpi(new Size(Width, Height), VisualTreeHelper.GetDpi(this).DpiScaleX));
-        }
-#endif
 
 #if WPF
         public IPlatformHandle? TryGetPlatformHandle() => XpfWpfAbstraction.GetAvaloniaTopLevelForWindow(this)?.TryGetPlatformHandle();

@@ -5,12 +5,16 @@ using System.Net;
 using System.Runtime.InteropServices;
 using System.Runtime.InteropServices.Marshalling;
 using System.Runtime.Versioning;
+using System.Text;
 using System.Threading;
 using System.Threading.Tasks;
 using Windows.Win32;
 using Windows.Win32.Foundation;
 using Avalonia.Controls.Utils;
 using Avalonia.Controls.Win.WebView2.Interop;
+using Windows.Win32.UI.WindowsAndMessaging;
+using Avalonia.Interactivity;
+using Avalonia.Input;
 using Avalonia.Logging;
 using Avalonia.Media;
 using Avalonia.Platform;
@@ -19,11 +23,15 @@ namespace Avalonia.Controls.Win.WebView2;
 
 [SupportedOSPlatform("windows6.1")] // win7
 internal abstract partial class WebView2BaseAdapter(ICoreWebView2Controller controller)
-    : IWebViewAdapterWithCookieManager, IWebViewAdapterWithFocus, IWebViewAdapterWithProcessTermination,
+    : IWebViewAdapterWithCookieManager, IWebViewAdapterWithFocus, IWebViewAdapterWithInputRedirect, IWebViewAdapterWithProcessTermination,
     IWindowsWebView2PlatformHandle, IWebViewWithPrintWithOptions
 {
+    // Documented limit of ICoreWebView2::NavigateToString.
+    private const int MaxNavigateToStringBytes = 2 * 1024 * 1024;
+
     private EventHandler<WebResourceRequestedEventArgs>? _webResourceRequested;
     private Action? _subscriptions;
+    private bool _hasResignedFocus;
 
     protected bool Disposed { get; private set; } = false;
     internal string[] CustomSchemes { get; private set; } = [];
@@ -90,6 +98,7 @@ internal abstract partial class WebView2BaseAdapter(ICoreWebView2Controller cont
     }
 
     public event EventHandler? GotFocus;
+    public event Action<RoutedEventArgs>? Input;
     public event EventHandler<IWebViewAdapterWithFocus.LostFocusDirection>? LostFocus;
     public event EventHandler<WebViewProcessTerminatedEventArgs>? ProcessTerminated;
 
@@ -133,16 +142,24 @@ internal abstract partial class WebView2BaseAdapter(ICoreWebView2Controller cont
         return false;
     }
 
-    public Task<string?> InvokeScript(string scriptName)
+    public async Task<string?> InvokeScript(string scriptName)
     {
         if (TryGetWebView2() is { } webView2)
         {
+            if (webView2 is ICoreWebView2_21 webView21)
+            {
+                var resultHandler = new WebView2ExecuteScriptWithResultCompletedHandler();
+                webView21.ExecuteScriptWithResult(scriptName, resultHandler);
+                return ScriptResultHelper.FromJson(await resultHandler.Result.Task);
+            }
+
+            // Older runtimes report a failed script as null.
             var handler = new WebView2ExecuteScriptCompletedHandler();
             webView2.ExecuteScript(scriptName, handler);
-            return handler.Result.Task;
+            return ScriptResultHelper.FromJson(await handler.Result.Task);
         }
 
-        return Task.FromResult<string?>(null);
+        return null;
     }
 
     public void Navigate(Uri url)
@@ -152,7 +169,19 @@ internal abstract partial class WebView2BaseAdapter(ICoreWebView2Controller cont
 
     public void NavigateToString(string text, Uri? baseUri)
     {
-        TryGetWebView2()?.NavigateToString(text);
+        try
+        {
+            TryGetWebView2()?.NavigateToString(text);
+        }
+        // Surfaces as ArgumentException or COMException depending on the interop path.
+        catch (Exception ex) when (ex.HResult == HResult.EInvalidArg
+                                   && Encoding.UTF8.GetByteCount(text) > MaxNavigateToStringBytes)
+        {
+            throw new ArgumentException(
+                $"WebView2 does not support NavigateToString content larger than 2 MB ({MaxNavigateToStringBytes} bytes). " +
+                "Save the content to a file and call Navigate with its URI, or move large inline scripts and styles to separate files.",
+                nameof(text), ex);
+        }
     }
 
     public bool Refresh()
@@ -169,7 +198,8 @@ internal abstract partial class WebView2BaseAdapter(ICoreWebView2Controller cont
 
     public virtual void SizeChanged(PixelSize containerSize)
     {
-        WebViewDispatcher.InvokeAsync(() => SizeChangedCore(containerSize));
+        // The controller can be closed before this runs, by the app or because the browser process exited.
+        WebViewDispatcher.InvokeAsync(() => SafeCallController(() => SizeChangedCore(containerSize)));
     }
 
     protected virtual void SizeChangedCore(PixelSize containerSize)
@@ -229,11 +259,13 @@ internal abstract partial class WebView2BaseAdapter(ICoreWebView2Controller cont
         }
 
         var printSettings = ((ICoreWebView2Environment6)webView.Environment()).CreatePrintSettings();
+        // WebView2 expects margins in inches.
+        const double pixelsPerInch = 96;
         // by default, remove margins to match GTK and Apple implementations
-        printSettings.put_MarginLeft(settings?.MarginLeft ?? 0);
-        printSettings.put_MarginRight(settings?.MarginRight ?? 0);
-        printSettings.put_MarginTop(settings?.MarginTop ?? 0);
-        printSettings.put_MarginBottom(settings?.MarginBottom ?? 0);
+        printSettings.put_MarginLeft((settings?.MarginLeft ?? 0) / pixelsPerInch);
+        printSettings.put_MarginRight((settings?.MarginRight ?? 0) / pixelsPerInch);
+        printSettings.put_MarginTop((settings?.MarginTop ?? 0) / pixelsPerInch);
+        printSettings.put_MarginBottom((settings?.MarginBottom ?? 0) / pixelsPerInch);
         printSettings.put_ShouldPrintHeaderAndFooter(false);
         // printSettings.put_ShouldPrintBackgrounds(false);
 
@@ -252,11 +284,77 @@ internal abstract partial class WebView2BaseAdapter(ICoreWebView2Controller cont
 
     public void Focus()
     {
+        _hasResignedFocus = false;
         SafeCallController(() =>
             controller.MoveFocus(COREWEBVIEW2_MOVE_FOCUS_REASON.COREWEBVIEW2_MOVE_FOCUS_REASON_PROGRAMMATIC));
     }
 
-    public void ResignFocus() { }
+    public void ResignFocus() => _hasResignedFocus = true;
+
+    // The host moves only its own focus, so the page would still get the keys.
+    // If the focus has already left the page's window, another web view can have it.
+    private void ReturnFocusToHost(HWND pageFocus) => SafeCallController(() =>
+    {
+        var parent = new HWND(controller.GetParentWindow());
+        var focus = PInvoke.GetFocus();
+        if (!focus.IsNull && focus == pageFocus && PInvoke.IsChild(parent, focus))
+            PInvoke.SetFocus(PInvoke.GetAncestor(parent, GET_ANCESTOR_FLAGS.GA_ROOT));
+    });
+
+    /// <summary>
+    /// Asks the host to move the focus out of the page, and returns whether it did.
+    /// </summary>
+    internal bool OnMoveFocusRequested(IWebViewAdapterWithFocus.LostFocusDirection direction)
+    {
+        _hasResignedFocus = false;
+        var focus = PInvoke.GetFocus();
+        LostFocus?.Invoke(this, direction);
+        if (_hasResignedFocus)
+            ReturnFocusToHost(focus);
+        return _hasResignedFocus;
+    }
+
+    internal bool OnAcceleratorKeyPressed(ICoreWebView2AcceleratorKeyPressedEventArgs e)
+    {
+        var key = VirtualKeyTransform.ToKey(e.GetVirtualKey());
+        var modifiers = VirtualKeyTransform.GetModifiers();
+        if (!PageShortcuts.IsShortcut(key, modifiers))
+            return false;
+
+        var press = e.GetKeyEventKind() is COREWEBVIEW2_KEY_EVENT_KIND.COREWEBVIEW2_KEY_EVENT_KIND_KEY_DOWN
+            or COREWEBVIEW2_KEY_EVENT_KIND.COREWEBVIEW2_KEY_EVENT_KIND_SYSTEM_KEY_DOWN;
+        // X11 uses the same scan codes with an offset, except for the extended keys and the keys after F12.
+        var status = e.GetPhysicalKeyStatus();
+        var physicalKey = status is { IsExtendedKey: 0, ScanCode: <= 0x58 }
+            ? Gtk.KeyTransform.PhysicalKeyFromScanCode((ushort)(status.ScanCode + 8))
+            : PhysicalKey.None;
+
+        // The host also resigns when the page gets the focus, so this counts only while the app handles the shortcut.
+        // Another shortcut can arrive during that, if the app processes messages.
+        var hadResignedFocus = _hasResignedFocus;
+        _hasResignedFocus = false;
+        // The browser process waits until it knows whether the key is handled. This releases it if the app processes
+        // messages while the handler runs, for example in a modal window.
+        var isRunning = true;
+        WebViewDispatcher.InvokeAsync(() =>
+        {
+            if (isRunning && !Disposed)
+                SafeCallController(() => e.SetHandled(true));
+        });
+        var focus = PInvoke.GetFocus();
+        try
+        {
+            var handled = PageShortcuts.Raise(Input, press, key, physicalKey, modifiers);
+            if (_hasResignedFocus)
+                ReturnFocusToHost(focus);
+            return handled;
+        }
+        finally
+        {
+            isRunning = false;
+            _hasResignedFocus = hadResignedFocus;
+        }
+    }
 
     private void SafeCallController(Action action)
     {
@@ -283,8 +381,8 @@ internal abstract partial class WebView2BaseAdapter(ICoreWebView2Controller cont
 
     private static class HResult
     {
-        // E_INVALIDARG (0x80070057): returned by MoveFocus when the controller rejects
-        // the call during async init or window-activation races.
+        // E_INVALIDARG (0x80070057): returned by MoveFocus during async init or window-activation races,
+        // and by NavigateToString for content over the size limit.
         public const int EInvalidArg = unchecked((int)0x80070057);
         // ERROR_INVALID_STATE (0x8007139F): observed in teardown-phase rejections.
         public const int EInvalidState = unchecked((int)0x8007139F);
@@ -295,8 +393,11 @@ internal abstract partial class WebView2BaseAdapter(ICoreWebView2Controller cont
     internal EventHandler<WebMessageReceivedEventArgs>? GetWebMessageReceived() => WebMessageReceived;
     internal EventHandler<WebResourceRequestedEventArgs>? GetWebResourceRequested() => _webResourceRequested;
     internal EventHandler<WebViewNewWindowRequestedEventArgs>? GetNewWindowRequested() => NewWindowRequested;
-    internal EventHandler? GetGotFocus() => GotFocus;
-    internal EventHandler<IWebViewAdapterWithFocus.LostFocusDirection>? GetLostFocus() => LostFocus;
+    internal EventHandler? GetGotFocus()
+    {
+        _hasResignedFocus = false;
+        return GotFocus;
+    }
     internal EventHandler<WebViewProcessTerminatedEventArgs>? GetProcessTerminated() => ProcessTerminated;
 
     public async Task InitializeAsync(WindowsWebView2EnvironmentRequestedEventArgs environmentArgs)
@@ -363,6 +464,7 @@ internal abstract partial class WebView2BaseAdapter(ICoreWebView2Controller cont
         webView.add_ProcessFailed(callbacks, out var processFailedToken);
         controller.add_MoveFocusRequested(callbacks, out var moveFocusRequestedToken);
         controller.add_GotFocus(callbacks, out var gotFocusToken);
+        controller.add_AcceleratorKeyPressed(callbacks, out var acceleratorKeyPressedToken);
         RegisterCallbacks(callbacks);
 
         return () =>
@@ -375,6 +477,7 @@ internal abstract partial class WebView2BaseAdapter(ICoreWebView2Controller cont
             webView.remove_ProcessFailed(processFailedToken);
             controller.remove_MoveFocusRequested(moveFocusRequestedToken);
             controller.remove_GotFocus(gotFocusToken);
+            controller.remove_AcceleratorKeyPressed(acceleratorKeyPressedToken);
             UnregisterCallbacks();
         };
     }

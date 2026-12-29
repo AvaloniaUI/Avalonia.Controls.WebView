@@ -198,11 +198,17 @@ internal static unsafe partial class WpeInterop
     [LibraryImport(LibWpeWebKit)]
     public static partial IntPtr webkit_network_session_get_default();
 
+    [LibraryImport(LibWpeWebKit)]
+    public static partial IntPtr webkit_network_session_new_ephemeral();
+
     [LibraryImport(LibWpeWebKit, StringMarshalling = StringMarshalling.Utf8)]
     public static partial IntPtr webkit_network_session_new(string? dataDirectory, string? cacheDirectory);
 
     [LibraryImport(LibWpeWebKit)]
     public static partial IntPtr webkit_network_session_get_cookie_manager(IntPtr session);
+
+    [LibraryImport(LibWpeWebKit, StringMarshalling = StringMarshalling.Utf8)]
+    public static partial void webkit_cookie_manager_set_persistent_storage(IntPtr cookieManager, string filename, int storage);
 
     [LibraryImport(LibWpeWebKit)]
     public static partial void webkit_cookie_manager_add_cookie(
@@ -258,18 +264,18 @@ internal static unsafe partial class WpeInterop
     public static partial IntPtr g_main_context_default();
 
     [LibraryImport(LibGLib)]
-    public static partial IntPtr g_main_context_ref_thread_default();
+    public static partial IntPtr g_main_context_new();
 
     [LibraryImport(LibGLib)]
-    public static partial void g_main_context_unref(IntPtr context);
+    [return: MarshalAs(UnmanagedType.Bool)]
+    public static partial bool g_main_context_is_owner(IntPtr context);
+
+    [LibraryImport(LibGLib)]
+    public static partial void g_main_context_push_thread_default(IntPtr context);
 
     [LibraryImport(LibGLib)]
     [return: MarshalAs(UnmanagedType.Bool)]
     public static partial bool g_main_context_iteration(IntPtr context, [MarshalAs(UnmanagedType.Bool)] bool mayBlock);
-
-    [LibraryImport(LibGLib)]
-    [return: MarshalAs(UnmanagedType.Bool)]
-    public static partial bool g_main_context_pending(IntPtr context);
 
     [LibraryImport(LibGLib)]
     [return: MarshalAs(UnmanagedType.Bool)]
@@ -284,13 +290,6 @@ internal static unsafe partial class WpeInterop
 
     [LibraryImport(LibGLib)]
     public static partial int g_main_context_query(IntPtr context, int maxPriority, int* timeout, GPollFD* fds, int nFds);
-
-    [LibraryImport(LibGLib)]
-    [return: MarshalAs(UnmanagedType.Bool)]
-    public static partial bool g_main_context_check(IntPtr context, int maxPriority, GPollFD* fds, int nFds);
-
-    [LibraryImport(LibGLib)]
-    public static partial void g_main_context_dispatch(IntPtr context);
 
     [LibraryImport(LibGLib)]
     public static partial void g_main_context_wakeup(IntPtr context);
@@ -314,6 +313,9 @@ internal static unsafe partial class WpeInterop
     // Try loading from the WPE WebKit library itself first
     [LibraryImport(LibWpeWebKit)]
     public static partial IntPtr jsc_value_to_string(IntPtr value);
+
+    [LibraryImport(LibWpeWebKit)]
+    public static partial IntPtr jsc_value_to_json(IntPtr value, uint indent);
 
     [LibraryImport(LibWpeWebKit)]
     [return: MarshalAs(UnmanagedType.Bool)]

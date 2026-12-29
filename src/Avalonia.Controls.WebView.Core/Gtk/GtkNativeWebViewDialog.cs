@@ -149,6 +149,8 @@ internal sealed class GtkNativeWebViewDialog : INativeWebViewDialog, IGtkWebView
         set => RunOnGlibThreadAsync(() => gtk_window_set_title(_windowHandle, value ?? string.Empty));
     }
 
+    public bool ShowFocused { get; set; } = true;
+
     public void Show() => RunOnGlibThreadAsync(() =>
     {
         // Always use DIALOG hint for proper focus/input
@@ -167,9 +169,7 @@ internal sealed class GtkNativeWebViewDialog : INativeWebViewDialog, IGtkWebView
             ApplyNonResizableSettings(window);
         }
 
-        gtk_widget_show_all(_windowHandle);
-        gtk_window_present(_windowHandle);
-        _isShown = true;
+        ShowWindow();
     });
 
     public bool Show(IPlatformHandle owner)
@@ -208,11 +208,18 @@ internal sealed class GtkNativeWebViewDialog : INativeWebViewDialog, IGtkWebView
                 ApplyNonResizableSettings(window);
             }
 
-            gtk_widget_show_all(_windowHandle);
-            gtk_window_present(_windowHandle);
-            _isShown = true;
+            ShowWindow();
         });
         return true;
+    }
+
+    private void ShowWindow()
+    {
+        gtk_window_set_focus_on_map(_windowHandle, ShowFocused);
+        gtk_widget_show_all(_windowHandle);
+        if (ShowFocused)
+            gtk_window_present(_windowHandle);
+        _isShown = true;
     }
 
     public void Focus() => RunOnGlibThreadAsync(() =>
@@ -348,7 +355,7 @@ internal sealed class GtkNativeWebViewDialog : INativeWebViewDialog, IGtkWebView
         }
 
         var cancel = new CancelEventArgs();
-        WebViewDispatcher.Invoke(() => dialog.Closing?.Invoke(dialog, cancel));
+        InvokeOnUIThread(() => dialog.Closing?.Invoke(dialog, cancel));
         return cancel.Cancel ? True : False;
     }
 

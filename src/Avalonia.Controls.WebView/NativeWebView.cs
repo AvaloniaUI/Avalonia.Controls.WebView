@@ -25,6 +25,7 @@ using Avalonia.Threading;
 using Avalonia.Input;
 using Avalonia.Input.TextInput;
 using Avalonia.Interactivity;
+using Avalonia.VisualTree;
 using ControlSize = Avalonia.Size;
 #endif
 
@@ -41,6 +42,13 @@ namespace Avalonia.Xpf.Controls
     // ReSharper disable RedundantNameQualifier
     public class NativeWebView : Control, Core.IWebView, Core.IWebViewHolder
     {
+        // Adapters that render offscreen need a host from XPF, which WPF doesn't have.
+#if WPF
+        internal static bool SupportsCompositorHost => XpfCompositorHost.IsSupported;
+#else
+        internal const bool SupportsCompositorHost = true;
+#endif
+
         private bool _ignoreNavigation;
         private bool _ignoreFocusChanges;
         private object? _lastSource;
@@ -87,6 +95,10 @@ namespace Avalonia.Xpf.Controls
         private bool _factoryStarted;
         private bool _isAttached;
         private bool _hostPublished;
+#if WPF
+        private bool _ignoreKeyboardFocus;
+        private bool _hasResignedKeyboardFocus;
+#endif
 
         static NativeWebView()
         {
@@ -101,6 +113,9 @@ namespace Avalonia.Xpf.Controls
 
         public NativeWebView()
         {
+#if WPF
+            PresentationSource.AddSourceChangedHandler(this, OnSourceChanged);
+#endif
             _navigationCompleted += (_, e) =>
             {
                 var source = e.Request ?? Core.WebViewHelper.EmptyPage;
@@ -146,6 +161,7 @@ namespace Avalonia.Xpf.Controls
         /// <remarks>
         /// Set this property before the control is attached. Adapter preference is currently supported
         /// for WebView1 and WebView2 on Windows, and WPE WebKit and WebKitGTK on Linux.
+        /// WPE WebKit and WebKitGTK can't be used in the same process: the first one that is used is the only one available.
         /// </remarks>
         public IReadOnlyList<AvPlatform.WebViewAdapterType>? AdapterPreference { get; set; }
 
@@ -490,10 +506,10 @@ namespace Avalonia.Xpf.Controls
             base.OnDetachedFromVisualTree(e);
         }
 #elif WPF
-        protected override void OnVisualParentChanged(DependencyObject oldParent)
+        // A parent isn't enough: XAML can add the control to one before the app sets its properties and events.
+        private void OnSourceChanged(object sender, SourceChangedEventArgs e)
         {
-            base.OnVisualParentChanged(oldParent);
-            _isAttached = VisualTreeHelper.GetParent(this) is not null;
+            _isAttached = e.NewSource is not null;
             if (_isAttached)
                 OnAttached();
         }
@@ -516,11 +532,16 @@ namespace Avalonia.Xpf.Controls
             var adapterPreference = AdapterPreference?.ToArray();
             var adapterFactory = await Core.WebViewAdapter.CreateFactory(
                 args => EnvironmentRequested?.Invoke(this, args),
-                adapterPreference);
+                adapterPreference,
+                SupportsCompositorHost);
             INativeWebViewControlImpl controlHostImpl = adapterFactory switch
             {
-#if !WPF
-                Core.WebViewAdapter.CompositorHostAdapterFactory comp => new NativeWebViewCompositorHost(comp),
+#if WPF
+                Core.WebViewAdapter.CompositorHostAdapterFactory comp when XpfCompositorHost.IsSupported =>
+                    new XpfCompositorHost(new NativeWebViewCompositorHost(comp)),
+#else
+                // Otherwise, Tab would stop twice in the web view.
+                Core.WebViewAdapter.CompositorHostAdapterFactory comp => new NativeWebViewCompositorHost(comp) { IsTabStop = false },
 #endif
                 Core.WebViewAdapter.NativeHostAdapterFactory native => new NativeWebViewControlHost(native),
                 Core.WebViewAdapter.UnavailableAdapterFactory unavailable =>
@@ -530,6 +551,13 @@ namespace Avalonia.Xpf.Controls
 
             controlHostImpl.AdapterCreated += ControlHostImplOnAdapterCreated;
             controlHostImpl.AdapterDestroyed += ControlHostImplOnAdapterDeinitialized;
+#if WPF
+            if (controlHostImpl is XpfCompositorHost xpfHost)
+            {
+                xpfHost.WebViewGotFocus += (_, _) => SetLogicalFocus();
+                xpfHost.ShortcutPreview = RaiseShortcut;
+            }
+#endif
 
             _controlHostImplTcs.TrySetResult(controlHostImpl);
             AdapterInfo = _factoryInfo = adapterFactory?.Info ?? AvPlatform.WebViewAdapterInfo.PlatformNotSupported();
@@ -551,6 +579,10 @@ namespace Avalonia.Xpf.Controls
             AddVisualChild(visual);
             AddLogicalChild(visual);
             OnVisualChildrenChanged(visual, null);
+
+            // The web view could have got the focus before the host existed.
+            if (IsKeyboardFocused)
+                FocusCompositorHost();
 #endif
 
             ObserveAdapterFailure(controlHostImpl);
@@ -591,6 +623,10 @@ namespace Avalonia.Xpf.Controls
                     Focus();
                 }
 #endif
+                // For example, the web view isn't focusable. On Linux, the other control would not get the keys back,
+                // because a click on it doesn't change its focus.
+                if (OperatingSystem.IsLinux() && !IsKeyboardFocusWithin)
+                    (sender as Core.IWebViewAdapterWithFocus)?.ResignFocus();
             }
             finally
             {
@@ -619,8 +655,26 @@ namespace Avalonia.Xpf.Controls
         private void WithFocusOnLostFocus(object? sender, Core.IWebViewAdapterWithFocus.LostFocusDirection e)
         {
             Core.WebViewDispatcher.VerifyAccess();
-            // TODO: add avalonia APIs once possible
-#if WPF
+#if AVALONIA
+            if (e != Core.IWebViewAdapterWithFocus.LostFocusDirection.Unknown)
+            {
+                // Avalonia may not have a focused element while the page has the focus of the system.
+                WithFocusOnGotFocus(sender, EventArgs.Empty);
+                // IFocusManager.TryMoveFocus can move in the wrong direction or hang before Avalonia 12.1.1.
+                // Not raised on the web view itself, because an offscreen one would send the key to the page.
+                var tab = new KeyEventArgs
+                {
+                    RoutedEvent = KeyDownEvent,
+                    Key = Key.Tab,
+                    PhysicalKey = PhysicalKey.Tab,
+                    KeyModifiers = e == Core.IWebViewAdapterWithFocus.LostFocusDirection.Next ? KeyModifiers.None : KeyModifiers.Shift
+                };
+                (this.GetVisualParent() as InputElement)?.RaiseEvent(tab);
+                // If the web view isn't focusable, it doesn't notice that another control has the focus now.
+                if (tab.Handled && !IsKeyboardFocusWithin)
+                    (sender as Core.IWebViewAdapterWithFocus)?.ResignFocus();
+            }
+#elif WPF
             switch (e)
             {
                 case Core.IWebViewAdapterWithFocus.LostFocusDirection.Next:
@@ -643,8 +697,45 @@ namespace Avalonia.Xpf.Controls
 #elif WPF
             element = s_getXpfHostDelegate(this) as AvInput.IInputElement;
 #endif
-            element?.RaiseEvent(obj);
+#if AVALONIA
+            var focusManager = TopLevel.GetTopLevel(this)?.FocusManager;
+            var focused = focusManager?.GetFocusedElement();
+
+            // Avalonia does this for the keys that it gets from the system.
+            if (obj is KeyEventArgs key && obj.RoutedEvent == KeyDownEvent)
+                RunKeyBindings(key);
+            // On macOS, the adapter decides which keys the page needs.
+            if (OperatingSystem.IsMacOS() || obj is not KeyEventArgs e || !Core.PageShortcuts.IsNavigation(e.Key))
+                element.RaiseEvent(obj);
+
+            // If the page has the focus of the system, Avalonia may not have a focused element, and then OnLostFocus isn't called.
+            if (focusManager?.GetFocusedElement() is { } newFocused && newFocused != focused && !IsKeyboardFocusWithin)
+                (TryGetAdapter() as Core.IWebViewAdapterWithFocus)?.ResignFocus();
+#elif WPF
+            if (obj is AvInput.KeyEventArgs navigation && Core.PageShortcuts.IsNavigation(navigation.Key))
+                navigation.Handled = RaiseShortcut(navigation, navigation.RoutedEvent == AvInput.InputElement.KeyDownEvent);
+            else if (obj is AvInput.KeyEventArgs key)
+                RaiseWithModifiers(key.KeyModifiers, () => element?.RaiseEvent(obj));
+            else
+                element?.RaiseEvent(obj);
+#endif
         }
+
+#if AVALONIA
+        private void RunKeyBindings(KeyEventArgs e)
+        {
+            for (Visual? visual = this; visual is not null && !e.Handled; visual = visual.GetVisualParent())
+            {
+                // A command can change the bindings.
+                foreach (var binding in (visual as InputElement)?.KeyBindings.ToArray() ?? [])
+                {
+                    if (e.Handled)
+                        break;
+                    binding.TryHandle(e);
+                }
+            }
+        }
+#endif
 
         private void ControlHostImplOnAdapterDeinitialized(object? sender, Core.IWebViewAdapter adapter)
         {
@@ -689,6 +780,14 @@ namespace Avalonia.Xpf.Controls
                 withFocus.LostFocus += WithFocusOnLostFocus;
                 withFocus.GotFocus += WithFocusOnGotFocus;
 
+#if WPF
+                // Another focus scope, such as a toolbar, can have the keyboard focus.
+                if (IsFocused && Keyboard.FocusedElement is not null && !IsKeyboardFocusWithin)
+                {
+                    _hasResignedKeyboardFocus = true;
+                }
+                else
+#endif
                 if (IsFocused)
                 {
                     withFocus.Focus();
@@ -740,19 +839,7 @@ namespace Avalonia.Xpf.Controls
 
         private void OnIsVisibleChanged(object? sender, DependencyPropertyChangedEventArgs e)
         {
-            _ = Dispatcher.InvokeAsync(() => TryGetAdapter()?.SizeChanged(PixelSize.FromSizeWithDpi(new Size(RenderSize.Width, RenderSize.Height), VisualTreeHelper.GetDpi(this).DpiScaleX)), DispatcherPriority.Background);
-        }
-
-        protected override void OnRenderSizeChanged(SizeChangedInfo sizeInfo)
-        {
-            base.OnRenderSizeChanged(sizeInfo);
-            TryGetAdapter()?.SizeChanged(PixelSize.FromSizeWithDpi(new Size(sizeInfo.NewSize.Width, sizeInfo.NewSize.Height), VisualTreeHelper.GetDpi(this).DpiScaleX));
-        }
-
-        protected override void OnDpiChanged(DpiScale oldDpi, DpiScale newDpi)
-        {
-            base.OnDpiChanged(oldDpi, newDpi);
-            TryGetAdapter()?.SizeChanged(PixelSize.FromSizeWithDpi(new Size(RenderSize.Width, RenderSize.Height), newDpi.DpiScaleX));
+            _ = Dispatcher.InvokeAsync(() => TryGetAdapter()?.SizeChanged(PixelSize.FromSize(new Size(RenderSize.Width, RenderSize.Height), VisualTreeHelper.GetDpi(this).DpiScaleX)), DispatcherPriority.Background);
         }
 
         private void EnsureBackground(Brush? background)
@@ -766,7 +853,7 @@ namespace Avalonia.Xpf.Controls
                 }
                 adapter.DefaultBackground = background switch
                 {
-                    SolidColorBrush solid => new Avalonia.Media.Color(solid.Color.A, solid.Color.B, solid.Color.G, solid.Color.B),
+                    SolidColorBrush solid => new Avalonia.Media.Color(solid.Color.A, solid.Color.R, solid.Color.G, solid.Color.B),
                     // non-solid brush - try to emulate in OnRender with our own rendering
                     _ => Avalonia.Media.Colors.Transparent
                 };
@@ -837,12 +924,192 @@ namespace Avalonia.Xpf.Controls
         }
 
 #if WPF
+        protected override void OnGotKeyboardFocus(KeyboardFocusChangedEventArgs e)
+        {
+            base.OnGotKeyboardFocus(e);
+            if (e.NewFocus != this)
+                return;
+
+            FocusCompositorHost();
+            if (_hasResignedKeyboardFocus
+                && !_ignoreFocusChanges
+                && TryGetAdapter() is Core.IWebViewAdapterWithFocus adapterWithFocus)
+            {
+                adapterWithFocus.Focus();
+            }
+            _hasResignedKeyboardFocus = false;
+        }
+
+        // OnLostFocus isn't enough: the web view keeps the logical focus when the keyboard focus moves to another focus
+        // scope, such as a toolbar, or to an Avalonia control in the window. The latter has no new focus in WPF.
+        protected override void OnLostKeyboardFocus(KeyboardFocusChangedEventArgs e)
+        {
+            base.OnLostKeyboardFocus(e);
+            // Elsewhere, and in the compositor host, no new focus can also mean that the page has it.
+            var hasLeftPage = e.NewFocus is not null
+                || (OperatingSystem.IsLinux() && TryGetImpl() is not XpfCompositorHost);
+            if (hasLeftPage
+                && IsFocused
+                && !IsKeyboardFocusWithin
+                && !_ignoreFocusChanges
+                && TryGetAdapter() is Core.IWebViewAdapterWithFocus adapterWithFocus)
+            {
+                adapterWithFocus.ResignFocus();
+                _hasResignedKeyboardFocus = true;
+            }
+        }
+
+        // XPF has no focused element while the page has the keyboard focus, so it doesn't raise the events of keys.
+        private bool RaiseShortcut(AvInput.KeyEventArgs e, bool press)
+        {
+            if (PresentationSource.FromVisual(this) is not { } source || s_getXpfHostDelegate(this) is null)
+                return false;
+
+            var handled = false;
+            RaiseWithModifiers(e.KeyModifiers, () =>
+            {
+                handled = Raise(press ? Keyboard.PreviewKeyDownEvent : Keyboard.PreviewKeyUpEvent);
+                if (handled)
+                    return;
+                if (!Core.PageShortcuts.IsNavigation(e.Key))
+                    handled = Raise(press ? Keyboard.KeyDownEvent : Keyboard.KeyUpEvent);
+                else if (press)
+                    handled = RunInputBindings(CreateArgs(Keyboard.KeyDownEvent));
+            });
+            return handled;
+
+            bool Raise(RoutedEvent routedEvent)
+            {
+                var args = CreateArgs(routedEvent);
+                RaiseEvent(args);
+                return args.Handled;
+            }
+
+            // Both enums have the same values.
+            KeyEventArgs CreateArgs(RoutedEvent routedEvent)
+                => new(Keyboard.PrimaryDevice, source, Environment.TickCount, (Key)(int)e.Key) { RoutedEvent = routedEvent };
+        }
+
+        private bool RunInputBindings(KeyEventArgs e)
+        {
+            for (DependencyObject? current = this; current is not null; current = VisualTreeHelper.GetParent(current))
+            {
+                if (current is not UIElement element)
+                    continue;
+
+                // A command can change the bindings.
+                foreach (var binding in element.InputBindings.Cast<InputBinding>().ToArray())
+                {
+                    if (binding.Gesture?.Matches(element, e) != true)
+                        continue;
+
+                    var target = binding.CommandTarget ?? this;
+                    if (binding.Command is RoutedCommand routedCommand)
+                    {
+                        if (!routedCommand.CanExecute(binding.CommandParameter, target))
+                            continue;
+                        routedCommand.Execute(binding.CommandParameter, target);
+                    }
+                    else
+                    {
+                        if (binding.Command?.CanExecute(binding.CommandParameter) != true)
+                            continue;
+                        binding.Command.Execute(binding.CommandParameter);
+                    }
+
+                    return true;
+                }
+            }
+
+            return false;
+        }
+
+        // XPF takes the modifiers of a key from the events of the modifier keys, and those go to the page.
+        private void RaiseWithModifiers(AvInput.KeyModifiers modifiers, Action raise)
+        {
+            var host = s_getXpfHostDelegate(this) as AvInput.IInputElement;
+            // Both enums have the same values.
+            var missing = modifiers & ~(AvInput.KeyModifiers)Keyboard.Modifiers;
+            RaiseModifiers(AvInput.InputElement.KeyDownEvent);
+            try
+            {
+                raise();
+            }
+            finally
+            {
+                // Alt opens the menu when it is released without another key.
+                if (missing.HasFlag(AvInput.KeyModifiers.Alt))
+                {
+                    RaiseKey(AvInput.InputElement.KeyDownEvent, AvInput.Key.RightCtrl, AvInput.PhysicalKey.ControlRight);
+                    RaiseKey(AvInput.InputElement.KeyUpEvent, AvInput.Key.RightCtrl, AvInput.PhysicalKey.ControlRight);
+                }
+                RaiseModifiers(AvInput.InputElement.KeyUpEvent);
+            }
+
+            void RaiseModifiers(global::Avalonia.Interactivity.RoutedEvent routedEvent)
+            {
+                RaiseModifier(AvInput.KeyModifiers.Control, AvInput.Key.LeftCtrl, AvInput.PhysicalKey.ControlLeft);
+                RaiseModifier(AvInput.KeyModifiers.Shift, AvInput.Key.LeftShift, AvInput.PhysicalKey.ShiftLeft);
+                RaiseModifier(AvInput.KeyModifiers.Alt, AvInput.Key.LeftAlt, AvInput.PhysicalKey.AltLeft);
+                RaiseModifier(AvInput.KeyModifiers.Meta, AvInput.Key.LWin, AvInput.PhysicalKey.MetaLeft);
+
+                void RaiseModifier(AvInput.KeyModifiers modifier, AvInput.Key key, AvInput.PhysicalKey physicalKey)
+                {
+                    if (missing.HasFlag(modifier))
+                        RaiseKey(routedEvent, key, physicalKey);
+                }
+            }
+
+            void RaiseKey(global::Avalonia.Interactivity.RoutedEvent routedEvent, AvInput.Key key, AvInput.PhysicalKey physicalKey)
+                => host?.RaiseEvent(new AvInput.KeyEventArgs { RoutedEvent = routedEvent, Key = key, PhysicalKey = physicalKey });
+        }
+
+        // The page has the keyboard focus. Only the logical focus of XPF has to follow.
+        private void SetLogicalFocus()
+        {
+            _ignoreKeyboardFocus = true;
+            try
+            {
+                FocusManager.SetFocusedElement(FocusManager.GetFocusScope(this), this);
+            }
+            finally
+            {
+                _ignoreKeyboardFocus = false;
+            }
+        }
+
+        // FocusManager also requests the keyboard focus, which would take it from the page.
+        protected override void OnPreviewGotKeyboardFocus(KeyboardFocusChangedEventArgs e)
+        {
+            base.OnPreviewGotKeyboardFocus(e);
+            if (_ignoreKeyboardFocus && e.NewFocus == this)
+                e.Handled = true;
+        }
+
+        private void FocusCompositorHost()
+        {
+            if (TryGetImpl() is not XpfCompositorHost host)
+                return;
+
+            // After the current input event: otherwise, the Tab key that moved the focus here also moves it away from the page.
+            _ = Dispatcher.InvokeAsync(() =>
+            {
+                if (IsKeyboardFocused)
+                    host.FocusWebView();
+            }, DispatcherPriority.Input);
+        }
+#endif
+
+#if WPF
         protected override void OnLostFocus(RoutedEventArgs e)
 #elif AVALONIA
         protected override void OnLostFocus(FocusChangedEventArgs e)
 #endif
         {
             base.OnLostFocus(e);
+#if WPF
+            _hasResignedKeyboardFocus = false;
+#endif
             if (!_ignoreFocusChanges
                 && TryGetAdapter() is Core.IWebViewAdapterWithFocus adapterWithFocus)
             {
@@ -867,75 +1134,25 @@ namespace Avalonia.Xpf.Controls
             base.Render(context);
         }
 
-        protected override void OnPointerPressed(PointerPressedEventArgs e)
-        {
-            if (TryGetAdapter() is IWebViewAdapterWithOffscreenInput input)
-            {
-                e.Handled = input.PointerInput(e.GetCurrentPoint(this), e.ClickCount, GetRenderScaling(), e.KeyModifiers);
-            }
-            base.OnPointerPressed(e);
-        }
-
-        protected override void OnPointerReleased(PointerReleasedEventArgs e)
-        {
-            if (TryGetAdapter() is IWebViewAdapterWithOffscreenInput input)
-            {
-                e.Handled = input.PointerInput(e.GetCurrentPoint(this), 1, GetRenderScaling(), e.KeyModifiers);
-            }
-            base.OnPointerReleased(e);
-        }
-
-        protected override void OnPointerMoved(PointerEventArgs e)
-        {
-            if (TryGetAdapter() is IWebViewAdapterWithOffscreenInput input)
-            {
-                e.Handled = input.PointerInput(e.GetCurrentPoint(this), 1, GetRenderScaling(), e.KeyModifiers);
-            }
-            base.OnPointerMoved(e);
-        }
-
-        protected override void OnPointerExited(PointerEventArgs e)
-        {
-            if (TryGetAdapter() is IWebViewAdapterWithOffscreenInput input)
-            {
-                e.Handled = input.PointerLeaveInput(e.GetCurrentPoint(this), GetRenderScaling(), e.KeyModifiers);
-            }
-            base.OnPointerExited(e);
-        }
-
-        protected override void OnPointerWheelChanged(PointerWheelEventArgs e)
-        {
-            if (TryGetAdapter() is IWebViewAdapterWithOffscreenInput input)
-            {
-                e.Handled = input.PointerWheelInput(e.Delta, e.GetCurrentPoint(this), GetRenderScaling(), e.KeyModifiers);
-            }
-            base.OnPointerWheelChanged(e);
-        }
-
+        // An offscreen host handles its own input. These are the keys for the web view itself, when it has the focus.
         protected override void OnKeyDown(KeyEventArgs e)
         {
-            if (TryGetAdapter() is IWebViewAdapterWithOffscreenInput input)
-            {
-                e.Handled = input.KeyInput(true, e.PhysicalKey, e.KeySymbol, e.KeyModifiers);
-            }
+            if (e.Source == this)
+                (TryGetImpl() as NativeWebViewCompositorHost)?.SendKey(e, press: true);
             base.OnKeyDown(e);
         }
 
         protected override void OnKeyUp(KeyEventArgs e)
         {
-            if (TryGetAdapter() is IWebViewAdapterWithOffscreenInput input)
-            {
-                e.Handled = input.KeyInput(false, e.PhysicalKey, e.KeySymbol, e.KeyModifiers);
-            }
+            if (e.Source == this)
+                (TryGetImpl() as NativeWebViewCompositorHost)?.SendKey(e, press: false);
             base.OnKeyUp(e);
         }
 
         protected override void OnTextInput(TextInputEventArgs e)
         {
-            if (e.Text is { Length: > 0 } && TryGetAdapter() is IWebViewAdapterWithOffscreenInput input)
-            {
-                e.Handled = input.TextInput(e.Text);
-            }
+            if (e.Source == this)
+                (TryGetImpl() as NativeWebViewCompositorHost)?.SendText(e);
             base.OnTextInput(e);
         }
 #endif

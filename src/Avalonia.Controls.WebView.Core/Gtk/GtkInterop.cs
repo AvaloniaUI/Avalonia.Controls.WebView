@@ -47,6 +47,12 @@ internal static unsafe partial class GtkInterop
     internal static extern IntPtr webkit_web_context_new_with_website_data_manager(IntPtr dataManager);
 
     [DllImport(LibWebKit)]
+    internal static extern IntPtr webkit_web_context_get_cookie_manager(IntPtr context);
+
+    [LibraryImport(LibWebKit, StringMarshalling = StringMarshalling.Utf8)]
+    internal static partial void webkit_cookie_manager_set_persistent_storage(IntPtr cookieManager, string filename, int storage);
+
+    [DllImport(LibWebKit)]
     internal static extern IntPtr webkit_web_context_new();
 
     [DllImport(LibWebKit)]
@@ -155,6 +161,12 @@ internal static unsafe partial class GtkInterop
 
     [DllImport(LibWebKit)]
     public static extern nint jsc_value_to_string(IntPtr value);
+
+    [DllImport(LibWebKit)]
+    public static extern nint jsc_value_to_json(IntPtr value, uint indent);
+
+    [DllImport(LibWebKit)]
+    public static extern int jsc_value_is_undefined(IntPtr value);
 
     [DllImport(LibWebKit)]
     public static extern nint webkit_user_message_get_name(IntPtr message);
@@ -297,6 +309,9 @@ internal static unsafe partial class GtkInterop
     internal static extern void gtk_window_set_modal(IntPtr window, bool modal);
 
     [DllImport(LibGtk)]
+    internal static extern void gtk_window_set_focus_on_map(IntPtr window, bool setting);
+
+    [DllImport(LibGtk)]
     internal static extern void gtk_window_set_transient_for(IntPtr window, IntPtr parent);
 
     [DllImport(LibGtk)]
@@ -388,6 +403,20 @@ internal static unsafe partial class GtkInterop
     [DllImport(LibGdk)]
     internal static extern IntPtr gdk_x11_display_get_type();
 
+    [DllImport(LibGdk)]
+    internal static extern IntPtr gdk_x11_display_get_xdisplay(IntPtr display);
+    [DllImport(LibGdk)]
+    internal static extern void gdk_window_set_events(IntPtr window, int eventMask);
+    [DllImport(LibGdk)]
+    internal static extern int gdk_window_get_events(IntPtr window);
+    [DllImport(LibGdk)]
+    internal static extern IntPtr gdk_event_copy(IntPtr gdkEvent);
+    [DllImport(LibGtk)]
+    internal static extern void gtk_widget_add_events(IntPtr widget, int eventMask);
+    [DllImport(LibGdk)]
+    internal static extern void gdk_window_add_filter(IntPtr window, IntPtr function, IntPtr data);
+    [DllImport(LibGdk)]
+    internal static extern void gdk_window_remove_filter(IntPtr window, IntPtr function, IntPtr data);
     [DllImport(LibGdk)]
     internal static extern void gdk_x11_display_error_trap_push(IntPtr display);
 

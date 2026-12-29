@@ -20,6 +20,25 @@ internal class NSError(IntPtr handle) : NSObject(handle, false)
             Libobjc.objc_getClass("NSError"), s_errorWithDomain, domain.Handle, (IntPtr)code, IntPtr.Zero);
     }
 
+    /// <summary>
+    /// Returns the address of a failed request, or null if the error has none.
+    /// </summary>
+    public static string? GetFailingUrl(IntPtr nsError)
+    {
+        var userInfo = Libobjc.intptr_objc_msgSend(nsError, s_userInfo);
+        if (userInfo == default)
+            return null;
+
+        using var key = NSString.Create("NSErrorFailingURLKey");
+        using var dictionary = NSDictionary.FromHandle(userInfo);
+        var url = dictionary.ObjectForKey(key.Handle);
+        if (url == default)
+            return null;
+
+        using var nsUrl = new NSUrl(url, false);
+        return nsUrl.AbsoluteString;
+    }
+
     public static NSErrorException ToException(IntPtr nsError)
     {
         if (nsError == default)

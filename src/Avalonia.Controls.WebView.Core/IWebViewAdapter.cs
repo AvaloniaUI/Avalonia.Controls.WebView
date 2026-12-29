@@ -306,6 +306,11 @@ internal interface INativeWebViewDialog : IDisposable
     event EventHandler<WebViewAdapterEventArgs>? AdapterDestroyed;
 
     /// <summary>
+    /// Sets if the window can take the focus when it opens. Only for windows that do it without <see cref="Focus"/>.
+    /// </summary>
+    bool ShowFocused { set { } }
+
+    /// <summary>
     /// Opens the WebView dialog.
     /// </summary>
     void Show();
@@ -472,6 +477,18 @@ internal interface IWebView
     /// <summary>
     ///     Executes the provided script in the top level document.
     /// </summary>
+    /// <returns>
+    ///     Result of the script, in the same form on all platforms:
+    ///     a string is returned as is, without JSON quotes;
+    ///     null and undefined are returned as null;
+    ///     any other value, such as a number, a boolean, an array or an object, is returned as JSON.
+    ///     The order of object members and the form of types that JSON does not have, such as Date,
+    ///     depend on the platform. Return JSON.stringify(value) from the script to control them.
+    /// </returns>
+    /// <exception cref="JavaScriptException">
+    ///     The script failed. Not reported on Android and on old WebView2 runtimes,
+    ///     where the result of a failed script is null.
+    /// </exception>
     Task<string?> InvokeScript(string script);
 
     /// <summary>

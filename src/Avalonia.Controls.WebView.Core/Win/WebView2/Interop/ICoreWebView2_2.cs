@@ -170,3 +170,40 @@ internal partial interface ICoreWebView2_16 : ICoreWebView2_15
     void ShowPrintUI(int printDialogKind);
     void PrintToPdfStream(ICoreWebView2PrintSettings? printSettings, ICoreWebView2PrintToPdfStreamCompletedHandler handler);
 }
+
+[GeneratedComInterface(Options = ComInterfaceOptions.ComObjectWrapper)]
+[Guid("702E75D4-FD44-434D-9D70-1A68A6B1192A")]
+internal partial interface ICoreWebView2_17 : ICoreWebView2_16
+{
+    void PostSharedBufferToScript(IntPtr sharedBuffer, int access, [MarshalAs(UnmanagedType.LPWStr)] string additionalDataAsJson);
+}
+
+[GeneratedComInterface(Options = ComInterfaceOptions.ComObjectWrapper)]
+[Guid("7A626017-28BE-49B2-B865-3BA2B3522D90")]
+internal partial interface ICoreWebView2_18 : ICoreWebView2_17
+{
+    void add_LaunchingExternalUriScheme(IntPtr eventHandler, out EventRegistrationToken token);
+    void remove_LaunchingExternalUriScheme(EventRegistrationToken token);
+}
+
+[GeneratedComInterface(Options = ComInterfaceOptions.ComObjectWrapper)]
+[Guid("6921F954-79B0-437F-A997-C85811897C68")]
+internal partial interface ICoreWebView2_19 : ICoreWebView2_18
+{
+    int get_MemoryUsageTargetLevel();
+    void put_MemoryUsageTargetLevel(int value);
+}
+
+[GeneratedComInterface(Options = ComInterfaceOptions.ComObjectWrapper)]
+[Guid("B4BC1926-7305-11EE-B962-0242AC120002")]
+internal partial interface ICoreWebView2_20 : ICoreWebView2_19
+{
+    uint get_FrameId();
+}
+
+[GeneratedComInterface(Options = ComInterfaceOptions.ComObjectWrapper)]
+[Guid("C4980DEA-587B-43B9-8143-3EF3BF552D95")]
+internal partial interface ICoreWebView2_21 : ICoreWebView2_20
+{
+    void ExecuteScriptWithResult([MarshalAs(UnmanagedType.LPWStr)] string javaScript, ICoreWebView2ExecuteScriptWithResultCompletedHandler handler);
+}

@@ -2,5 +2,8 @@ using System;
 
 namespace Avalonia.Controls;
 
-internal class JavaScriptException(string message, Exception? innerException = null)
+/// <summary>
+/// Thrown when a script passed to InvokeScript fails.
+/// </summary>
+public class JavaScriptException(string message, Exception? innerException = null)
     : Exception(message, innerException);

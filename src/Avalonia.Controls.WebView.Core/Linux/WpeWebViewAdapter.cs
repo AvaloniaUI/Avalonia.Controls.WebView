@@ -2,6 +2,7 @@ using System;
 using System.Collections.Generic;
 using System.Net;
 using System.Runtime.InteropServices;
+using System.Text;
 using System.Threading;
 using System.Threading.Tasks;
 using Avalonia.Controls.Linux.Interop;
@@ -36,6 +37,7 @@ internal sealed unsafe class WpeWebViewAdapter
     private float _currentDeviceScale;
     private Control? _parentControl;
     private bool _disposed;
+    private readonly WebKitLoadTracker _loadTracker = new();
     private string[] _customSchemes = [];
 
     // Pin callback delegates to prevent GC
@@ -93,6 +95,7 @@ internal sealed unsafe class WpeWebViewAdapter
     {
         _parentControl = parent;
         Dispatcher.UIThread.VerifyAccess();
+        WpeGLibIntegration.EnsureStarted();
         _customSchemes = WebResourceResponseHelper.GetCustomSchemes(args);
 
         _selfHandle = GCHandle.Alloc(this);
@@ -111,7 +114,15 @@ internal sealed unsafe class WpeWebViewAdapter
             : new WpeLegacyViewBackend(initialSize);
         _backend.FrameReady = OnFrameReady;
 
-        if (args.DataDirectory != null || args.CacheDirectory != null)
+        LinuxWebKitSelection.Current.OnLoading(WebViewAdapterType.WpeWebKit);
+        WpeGLibIntegration.EnsureDefaultContextServed();
+
+        if (args.IsEphemeral)
+        {
+            _networkSession = WpeInterop.webkit_network_session_new_ephemeral();
+            _ownsNetworkSession = true;
+        }
+        else if (args.DataDirectory != null || args.CacheDirectory != null)
         {
             _networkSession = WpeInterop.webkit_network_session_new(args.DataDirectory, args.CacheDirectory);
             _ownsNetworkSession = true;
@@ -150,13 +161,9 @@ internal sealed unsafe class WpeWebViewAdapter
             _userContentManager = WpeInterop.g_object_ref(viewContentManager);
         }
 
-        // 1. Start GLib pump (WebKit needs it for internal IPC)
-        WpeGLibIntegration.Start();
-
-        // Pump a few iterations to let WebKit finish internal setup
-        var ctx = WpeInterop.g_main_context_default();
+        // 1. Pump a few iterations to let WebKit finish internal setup
         for (int i = 0; i < 10; i++)
-            WpeInterop.g_main_context_iteration(ctx, false);
+            WpeGLibIntegration.Iterate(false);
 
         // 2. Attach the view backend
         _currentDeviceScale = (float)(TopLevel.GetTopLevel(_parentControl!)?.RenderScaling ?? 1.0);
@@ -187,6 +194,11 @@ internal sealed unsafe class WpeWebViewAdapter
             WpeInterop.webkit_settings_set_enable_developer_extras(settings, true);
         // 6. Get cookie manager
         _cookieManager = WpeInterop.webkit_network_session_get_cookie_manager(_networkSession);
+        if (args is { IsEphemeral: false, DataDirectory.Length: > 0 })
+        {
+            WpeInterop.webkit_cookie_manager_set_persistent_storage(
+                _cookieManager, WebKitCookies.GetStoragePath(args.DataDirectory), WebKitCookies.SqliteStorage);
+        }
 
         _currentSize = initialSize;
 
@@ -238,9 +250,10 @@ internal sealed unsafe class WpeWebViewAdapter
         var adapter = (WpeWebViewAdapter)GCHandle.FromIntPtr(userData).Target!;
         var uri = GetCurrentUri(webView);
 
+        var isSuccess = adapter._loadTracker.OnLoadChanged(loadEvent, uri?.OriginalString);
         switch (loadEvent)
         {
-            case WEBKIT_LOAD_FINISHED:
+            case WEBKIT_LOAD_FINISHED when isSuccess:
                 adapter.NavigationCompleted?.Invoke(adapter, new WebViewNavigationCompletedEventArgs { Request = uri, IsSuccess = true });
                 break;
         }
@@ -250,6 +263,9 @@ internal sealed unsafe class WpeWebViewAdapter
     {
         var adapter = (WpeWebViewAdapter)GCHandle.FromIntPtr(userData).Target!;
         var failingUri = Marshal.PtrToStringUTF8(failingUriPtr);
+        if (!adapter._loadTracker.OnLoadFailed(failingUri, ((GError*)error)->Code))
+            return 0;
+
         Uri.TryCreate(failingUri, UriKind.Absolute, out var uri);
         adapter.NavigationCompleted?.Invoke(adapter, new WebViewNavigationCompletedEventArgs { Request = uri, IsSuccess = false });
         return 0; // FALSE = don't suppress default handling
@@ -444,9 +460,14 @@ internal sealed unsafe class WpeWebViewAdapter
         IntPtr error = IntPtr.Zero;
         var jsValue = WpeInterop.webkit_web_view_evaluate_javascript_finish(sourceObject, result, &error);
 
-        if (error != IntPtr.Zero || jsValue == IntPtr.Zero)
+        if (error != IntPtr.Zero)
         {
-            WpeRuntime.TakeErrorMessage(error);
+            tcs.TrySetException(new JavaScriptException(WpeRuntime.TakeErrorMessage(error) ?? "Script failed"));
+            return;
+        }
+
+        if (jsValue == IntPtr.Zero)
+        {
             tcs.TrySetResult(null);
             return;
         }
@@ -454,10 +475,10 @@ internal sealed unsafe class WpeWebViewAdapter
         string? strResult = null;
         if (!WpeInterop.jsc_value_is_undefined(jsValue) && !WpeInterop.jsc_value_is_null(jsValue))
         {
-            var strPtr = WpeInterop.jsc_value_to_string(jsValue);
+            var strPtr = WpeInterop.jsc_value_to_json(jsValue, 0);
             if (strPtr != IntPtr.Zero)
             {
-                strResult = Marshal.PtrToStringUTF8(strPtr);
+                strResult = ScriptResultHelper.FromJson(Marshal.PtrToStringUTF8(strPtr));
                 WpeInterop.g_free(strPtr);
             }
         }
@@ -519,12 +540,21 @@ internal sealed unsafe class WpeWebViewAdapter
 
     private string? _lastKeySymbol; // Track last key press symbol to avoid double text input
 
+    // Avalonia reports no symbol for some keys, for example Shift+1. Such a key waits for its text.
+    private (PhysicalKey Key, uint Keycode, uint Modifiers)? _keyWithoutSymbol;
+    private (PhysicalKey Key, uint Keysym) _keyFromText;
+
     public bool KeyInput(bool press, PhysicalKey physical, string? symbol, KeyModifiers modifiers)
     {
         if (_backend is null || _disposed) return false;
 
         if (press)
             _lastKeySymbol = symbol;
+
+        // No text came for this key, so the page didn't get its press either.
+        var isUnsentRelease = !press && _keyWithoutSymbol?.Key == physical;
+        _keyWithoutSymbol = null;
+        if (isUnsentRelease) return false;
 
         var xkbKeycode = PhysicalKeyToXkb(physical);
         if (xkbKeycode == 0) return false;
@@ -537,6 +567,22 @@ internal sealed unsafe class WpeWebViewAdapter
         {
             var codepoint = (uint)char.ConvertToUtf32(symbol, 0);
             keysym = _backend.UnicodeToKeysym(codepoint);
+        }
+
+        if (keysym == 0)
+            keysym = NumPadToNavigationKeysym(physical);
+
+        if (keysym == 0)
+        {
+            if (press && (modifiers & (KeyModifiers.Control | KeyModifiers.Alt | KeyModifiers.Meta)) == 0)
+            {
+                // Not handled, otherwise Avalonia doesn't report the text.
+                _keyWithoutSymbol = (physical, xkbKeycode, MapModifiers(modifiers));
+                return false;
+            }
+
+            if (!press && _keyFromText.Key == physical)
+                keysym = _keyFromText.Keysym;
         }
 
         _backend.KeyInput(press, keysym, xkbKeycode, MapModifiers(modifiers));
@@ -556,6 +602,18 @@ internal sealed unsafe class WpeWebViewAdapter
             return false;
         }
         _lastKeySymbol = null;
+
+        if (_keyWithoutSymbol is { } key
+            && _backend is not null
+            && Rune.TryGetRuneAt(text, 0, out var rune)
+            && rune.Utf16SequenceLength == text.Length)
+        {
+            _keyWithoutSymbol = null;
+            _keyFromText = (key.Key, _backend.UnicodeToKeysym((uint)rune.Value));
+            _backend.KeyInput(true, _keyFromText.Keysym, key.Keycode, key.Modifiers);
+            WpeGLibIntegration.Wakeup();
+            return true;
+        }
 
         // Inject composed text into the focused element via JavaScript.
         // Escape backslashes and single quotes for the JS string literal.
@@ -695,9 +753,8 @@ internal sealed unsafe class WpeWebViewAdapter
     {
         if (!task.IsCompleted && Dispatcher.UIThread.CheckAccess())
         {
-            var ctx = WpeInterop.g_main_context_default();
             while (!task.IsCompleted)
-                WpeInterop.g_main_context_iteration(ctx, true);
+                WpeGLibIntegration.Iterate(true);
         }
 
         WpeGLibIntegration.Wakeup();
@@ -866,13 +923,9 @@ internal sealed unsafe class WpeWebViewAdapter
         _backend?.Dispose();
         _backend = null;
 
-        // Pump GLib iterations to let WebKit/WPE finalize Wayland resource cleanup
-        // before we stop the GLib integration and tear down the context.
-        var ctx = WpeInterop.g_main_context_default();
+        // Pump GLib iterations to let WebKit/WPE finalize Wayland resource cleanup.
         for (int i = 0; i < 10; i++)
-            WpeInterop.g_main_context_iteration(ctx, false);
-
-        WpeGLibIntegration.Stop();
+            WpeGLibIntegration.Iterate(false);
 
         if (_selfHandle.IsAllocated)
             _selfHandle.Free();
@@ -942,6 +995,25 @@ internal sealed unsafe class WpeWebViewAdapter
         PhysicalKey.ScrollLock => 0xff14,
         PhysicalKey.NumLock => 0xff7f,
         PhysicalKey.ContextMenu => 0xff67,
+        _ => 0
+    };
+
+    /// <summary>
+    /// Maps the keys of the number pad to XKB keysyms for when they have no symbol, because NumLock is off.
+    /// </summary>
+    private static uint NumPadToNavigationKeysym(PhysicalKey key) => key switch
+    {
+        PhysicalKey.NumPad0 => PhysicalKeyToKeysym(PhysicalKey.Insert),
+        PhysicalKey.NumPad1 => PhysicalKeyToKeysym(PhysicalKey.End),
+        PhysicalKey.NumPad2 => PhysicalKeyToKeysym(PhysicalKey.ArrowDown),
+        PhysicalKey.NumPad3 => PhysicalKeyToKeysym(PhysicalKey.PageDown),
+        PhysicalKey.NumPad4 => PhysicalKeyToKeysym(PhysicalKey.ArrowLeft),
+        PhysicalKey.NumPad5 => 0xff9d, // KP_Begin
+        PhysicalKey.NumPad6 => PhysicalKeyToKeysym(PhysicalKey.ArrowRight),
+        PhysicalKey.NumPad7 => PhysicalKeyToKeysym(PhysicalKey.Home),
+        PhysicalKey.NumPad8 => PhysicalKeyToKeysym(PhysicalKey.ArrowUp),
+        PhysicalKey.NumPad9 => PhysicalKeyToKeysym(PhysicalKey.PageUp),
+        PhysicalKey.NumPadDecimal => PhysicalKeyToKeysym(PhysicalKey.Delete),
         _ => 0
     };
 

@@ -244,7 +244,7 @@ internal class WKWebView : AppleView
         }
         else
         {
-            _ = state.CompletionSource.TrySetResult(NSString.TryGetString(value));
+            _ = state.CompletionSource.TrySetResult(ScriptResultHelper.FromJson(NSString.TryGetString(value)));
         }
     }
 

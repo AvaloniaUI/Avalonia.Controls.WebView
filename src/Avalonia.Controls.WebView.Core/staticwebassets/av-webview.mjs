@@ -48,15 +48,9 @@ export function stop(iframe) {
 }
 
 export async function evalScript(iframe, script) {
-    try {
-        var result = iframe.contentWindow.eval(script);
-        if (result instanceof Promise) {
-            return await result;
-        }
-        return result;
-    } catch {
-        return null;
-    }
+    // The iframe has its own Promise type, so await the result without a type check.
+    const result = await iframe.contentWindow.eval(script);
+    return JSON.stringify(result) ?? null;
 }
 
 export function getActualLocation(iframe) {

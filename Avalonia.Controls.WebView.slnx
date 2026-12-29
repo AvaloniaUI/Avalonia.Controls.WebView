@@ -24,7 +24,6 @@
       <Platform Solution="*|x86" Project="x86" />
     </Project>
     <Project Path="samples/Avalonia.Xpf.Controls.WebView.Samples/Avalonia.Xpf.Controls.WebView.Samples.csproj" />
-    <Project Path="samples/NativeWebViewTest/NativeWebViewTest.csproj" />
   </Folder>
   <Folder Name="/Solution Items/">
     <File Path=".editorconfig" />

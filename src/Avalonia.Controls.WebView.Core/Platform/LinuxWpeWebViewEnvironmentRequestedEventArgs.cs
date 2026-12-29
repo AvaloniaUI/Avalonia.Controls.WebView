@@ -23,6 +23,12 @@ public sealed class LinuxWpeWebViewEnvironmentRequestedEventArgs : WebViewEnviro
     public string? CacheDirectory { get; set; }
 
     /// <summary>
+    /// Gets or sets a value indicating whether website data, such as cookies, is kept only in memory and not shared with other web views.
+    /// When set to true, <see cref="DataDirectory"/> and <see cref="CacheDirectory"/> are not used.
+    /// </summary>
+    public bool IsEphemeral { get; set; }
+
+    /// <summary>
     /// Gets or sets the rendering mode for WPE WebKit.
     /// With <see cref="WpeApi.Legacy"/>, <see cref="WpeRenderingMode.Auto"/> uses SHM.
     /// With <see cref="WpeApi.Platform"/>, <see cref="WpeRenderingMode.Auto"/> lets WPE WebKit use SHM or DMA-BUF buffers,

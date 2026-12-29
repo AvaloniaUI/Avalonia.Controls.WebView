@@ -229,6 +229,9 @@ internal static partial class AvaloniaGtk
         }
     }
 
+    // The UI thread and the GLib thread.
+    private static readonly ThreadPairInvoker s_invoker = new(WebViewDispatcher.InvokeTaskAsync, RunTask);
+
     public static bool CheckAccess() => GtkInterop.g_main_context_default() is var context && context != IntPtr.Zero &&
                                         GtkInterop.g_main_context_is_owner(context);
 
@@ -260,14 +263,13 @@ internal static partial class AvaloniaGtk
         LogDebug(callerMethod, callerExpression);
 
         if (CheckAccess())
-        {
             return callback();
-        }
-        else
-        {
-            var task = RunTask(callback);
-            return task.GetAwaiter().GetResult();
-        }
+        if (!WebViewDispatcher.CheckAccess())
+            return RunTask(callback).GetAwaiter().GetResult();
+
+        T result = default!;
+        s_invoker.InvokeOnSecond(() => result = callback());
+        return result;
     }
 
     public static void RunOnGlibThread(Action callback,
@@ -275,17 +277,23 @@ internal static partial class AvaloniaGtk
         [CallerArgumentExpression(nameof(callback))]
         string? callerExpression = null)
     {
-        LogDebug(callerMethod, callerExpression);
-
-        if (CheckAccess())
+        RunOnGlibThread<object?>(() =>
         {
             callback();
-        }
+            return null;
+        }, callerMethod, callerExpression);
+    }
+
+    /// <summary>
+    /// Runs a callback on the UI thread and waits for it. Call this only on the GLib thread.
+    /// The callback can use the synchronous members of the web view, which call the GLib thread.
+    /// </summary>
+    public static void InvokeOnUIThread(Action callback)
+    {
+        if (WebViewDispatcher.CheckAccess())
+            callback();
         else
-        {
-            var task = RunTask(callback);
-            task.GetAwaiter().GetResult();
-        }
+            s_invoker.InvokeOnFirst(callback);
     }
 
     [Conditional("DEBUG")]
