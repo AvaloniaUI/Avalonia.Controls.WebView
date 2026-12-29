@@ -5,6 +5,8 @@ using System.Runtime.InteropServices;
 using Avalonia.Controls.Win;
 using Avalonia.Controls.Win.WebView2;
 using Avalonia.Controls.Win.WebView2.Interop;
+using Avalonia.Headless.XUnit;
+using Avalonia.Threading;
 using Xunit;
 
 namespace Avalonia.Controls.WebView.Tests;
@@ -31,11 +33,32 @@ public class WebView2BaseAdapterTests
         adapter.Focus();
     }
 
+    // Reproduces https://github.com/AvaloniaUI/Avalonia.Controls.WebView/issues/130
+    [AvaloniaFact]
+    public void SizeChangeShouldBeIgnoredWhenAdapterIsDisposedBeforeItRuns()
+    {
+        if (!OperatingSystem.IsWindows())
+        {
+            Assert.Skip("WebView2 adapter is Windows-only");
+        }
+
+        var adapter = new TestableAdapter(new ThrowingFakeController());
+
+        adapter.SizeChanged(new PixelSize(100, 100));
+        adapter.Dispose();
+        Dispatcher.UIThread.RunJobs();
+
+        Assert.False(adapter.IsResized);
+    }
+
     private sealed class TestableAdapter(ICoreWebView2Controller controller)
         : WebView2BaseAdapter(controller)
     {
         public override IntPtr Handle => IntPtr.Zero;
         public override string? HandleDescriptor => null;
+        public bool IsResized { get; private set; }
+
+        protected override void SizeChangedCore(PixelSize containerSize) => IsResized = true;
     }
 
     private sealed class ThrowingFakeController : ICoreWebView2Controller

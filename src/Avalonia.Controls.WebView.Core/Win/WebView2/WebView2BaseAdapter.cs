@@ -195,7 +195,12 @@ internal abstract partial class WebView2BaseAdapter(ICoreWebView2Controller cont
 
     public virtual void SizeChanged(PixelSize containerSize)
     {
-        WebViewDispatcher.InvokeAsync(() => SizeChangedCore(containerSize));
+        WebViewDispatcher.InvokeAsync(() =>
+        {
+            // The web view can be closed before this runs.
+            if (!Disposed)
+                SizeChangedCore(containerSize);
+        });
     }
 
     protected virtual void SizeChangedCore(PixelSize containerSize)
