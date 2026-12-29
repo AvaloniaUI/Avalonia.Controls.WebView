@@ -11,3 +11,4 @@ GetFocus
 SetFocus
 IsChild
 GetAncestor
+SHCreateMemStream
